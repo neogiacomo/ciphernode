@@ -171,6 +171,23 @@ const workspace = {
         "tokio"
       ],
       "optional": []
+    },
+    "e3-playground": {
+      "description": "Watch and steer a simulated committee of v2 nodes in the browser",
+      "source": "playground/Cargo.toml",
+      "dependencies": [
+        "alloy-primitives",
+        "bincode",
+        "e3-committee",
+        "e3-engine",
+        "e3-protocol",
+        "e3-sim",
+        "rand",
+        "rand_chacha",
+        "serde",
+        "serde_json"
+      ],
+      "optional": []
     }
   },
   "chapters": {

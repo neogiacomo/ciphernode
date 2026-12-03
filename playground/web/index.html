@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Step a simulated committee of Ciphernode v2 nodes, one input at a time."
+    />
+    <title>Playground · Ciphernode v2</title>
+    <link rel="icon" href="data:," />
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/app.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="brand">
+        <strong>Cipher<span class="brand-node">node</span></strong
+        ><span class="version">v2 · playground</span>
+      </div>
+      <p class="tagline">
+        Every operator runs the real machine and engine. Everything between them waits in flight
+        until you deliver it.
+      </p>
+      <div class="masthead-tools">
+        <button id="help-button" class="link" type="button" aria-expanded="false">
+          How to read this
+        </button>
+        <a class="link" href="/explorer/#book/readme" target="_blank" rel="noopener"
+          >Read the book ↗</a
+        >
+        <div id="theme" class="segmented" role="group" aria-label="Theme">
+          <button type="button" value="light">Light</button>
+          <button type="button" value="dark">Dark</button>
+        </div>
+      </div>
+    </header>
+
+    <section class="bar" aria-label="Controls">
+      <div class="clock" title="Virtual time, in seconds. It moves only when something is delivered.">
+        <span class="eyebrow">time</span>
+        <span><span id="now" class="clock-value">0</span><span class="clock-unit"> s</span></span>
+        <span id="next" class="clock-next"></span>
+      </div>
+
+      <div class="group" role="group" aria-label="Deliver">
+        <button id="step" class="btn btn-primary" type="button" title="Deliver the next thing in flight (→ or N)">
+          Step
+        </button>
+        <button id="play" class="btn" type="button" title="Deliver one thing after another (space)">
+          Play
+        </button>
+        <label class="select-wrap" title="Deliveries per second while playing">
+          <span class="visually-hidden">Speed</span>
+          <select id="speed">
+            <option value="1">1 / s</option>
+            <option value="2" selected>2 / s</option>
+            <option value="4">4 / s</option>
+            <option value="8">8 / s</option>
+            <option value="20">20 / s</option>
+          </select>
+        </label>
+        <div class="menu">
+          <button class="btn" type="button" data-menu="run-menu" aria-expanded="false">Run to ▾</button>
+          <div id="run-menu" class="menu-panel" hidden>
+            <p class="menu-note">Deliver everything until…</p>
+            <button type="button" data-run="fact">the next chain fact</button>
+            <button type="button" data-run="stage:CommitteeFinalized">the committee is finalized</button>
+            <button type="button" data-run="stage:KeyPublished">the key is published</button>
+            <button type="button" data-run="stage:CiphertextReady">the ciphertext is ready</button>
+            <button type="button" data-run="stage:Complete">the E3 is complete</button>
+            <button type="button" data-run="stage:Failed">the E3 fails</button>
+            <button type="button" data-run="ended">every node lets the E3 go</button>
+            <button type="button" data-run="time:60">one more minute</button>
+            <button type="button" data-run="time:3600">one more hour</button>
+            <button type="button" data-run="idle">nothing is left in flight</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="strip" class="strip" aria-label="The focused E3 on chain"></div>
+
+      <div class="group group-end">
+        <label class="select-wrap" title="The E3 the lanes and the stage strip follow">
+          <span class="eyebrow">E3</span>
+          <select id="focus"></select>
+        </label>
+        <div class="menu">
+          <button class="btn" type="button" data-menu="scenario-menu" aria-expanded="false">Try ▾</button>
+          <div id="scenario-menu" class="menu-panel menu-panel-end menu-wide" hidden></div>
+        </div>
+        <div class="menu">
+          <button class="btn" type="button" data-menu="request-menu" aria-expanded="false">New E3 ▾</button>
+          <form id="request-menu" class="menu-panel menu-panel-end menu-form" hidden>
+            <p class="menu-note">The requester asks for another E3 now.</p>
+            <label>Committee
+              <select name="size">
+                <option value="minimum">Minimum · N 3, H 2, T 1</option>
+                <option value="micro">Micro · N 9, H 5, T 4</option>
+              </select>
+            </label>
+            <label>The requester computes
+              <select name="compute">
+                <option value="60">for 1 minute</option>
+                <option value="300" selected>for 5 minutes</option>
+                <option value="3000">for 50 minutes</option>
+                <option value="never">never: the E3 times out</option>
+              </select>
+            </label>
+            <button class="btn btn-primary" type="submit">Request</button>
+          </form>
+        </div>
+        <div class="menu">
+          <button class="btn" type="button" data-menu="network-menu" aria-expanded="false">Network ▾</button>
+          <form id="network-menu" class="menu-panel menu-panel-end menu-form" hidden>
+            <p class="menu-note">How gossip travels from now on. Results, fetches and calls take the same delay.</p>
+            <label>Delay, up to
+              <select name="delay">
+                <option value="1">1 s</option>
+                <option value="3">3 s</option>
+                <option value="10">10 s</option>
+                <option value="60">60 s</option>
+              </select>
+            </label>
+            <label>Messages lost
+              <select name="drop">
+                <option value="0">none</option>
+                <option value="0.1">10%</option>
+                <option value="0.3">30%</option>
+              </select>
+            </label>
+            <label>Messages twice
+              <select name="duplicate">
+                <option value="0">none</option>
+                <option value="0.2">20%</option>
+                <option value="0.5">50%</option>
+              </select>
+            </label>
+            <button class="btn btn-primary" type="submit">Apply</button>
+          </form>
+        </div>
+        <div class="menu">
+          <button class="btn" type="button" data-menu="reset-menu" aria-expanded="false">Start over ▾</button>
+          <form id="reset-menu" class="menu-panel menu-panel-end menu-form" hidden>
+            <p class="menu-note">A new world: the registry at time 0, and E3 1 requested at 1.</p>
+            <label>Operators <input name="operators" type="number" min="1" max="16" value="4" /></label>
+            <label>First committee
+              <select name="size">
+                <option value="minimum">Minimum · N 3</option>
+                <option value="micro">Micro · N 9</option>
+              </select>
+            </label>
+            <label>Seed <input name="seed" type="number" min="0" value="7" /></label>
+            <label>Snapshot every <input name="snapshot_every" type="number" min="1" max="1000" value="10" /> steps</label>
+            <label>The requester computes
+              <select name="compute">
+                <option value="60">for 1 minute</option>
+                <option value="300" selected>for 5 minutes</option>
+                <option value="never">never</option>
+              </select>
+            </label>
+            <button class="btn btn-primary" type="submit">Start over</button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <main class="main">
+      <section id="board" class="board" aria-label="One lane per operator, and the chain">
+        <div id="heads" class="heads"></div>
+        <div id="body" class="body">
+          <svg id="wires" class="wires" aria-hidden="true"></svg>
+          <div id="rows" class="rows"></div>
+        </div>
+        <div id="band" class="band" aria-label="In flight"></div>
+      </section>
+
+      <aside class="inspector" aria-label="Inspector">
+        <nav id="tabs" class="segmented tabs" role="tablist">
+          <button type="button" role="tab" value="step">Step</button>
+          <button type="button" role="tab" value="e3">E3</button>
+          <button type="button" role="tab" value="flight">In flight</button>
+        </nav>
+        <div id="panel" class="panel" role="tabpanel"></div>
+      </aside>
+    </main>
+
+    <div id="help" class="help" hidden>
+      <div class="help-inner">
+        <h2>How to read this</h2>
+        <p>
+          Each column is a lane: the chain on the left, then one operator per column. Time runs
+          down. Each row is one thing delivered: an input that a node's engine applied in one step,
+          or a call that landed on the chain.
+        </p>
+        <div id="legend" class="legend"></div>
+        <p>
+          Lines join a row to the row that sent what it delivered. Dashed lines end at the bottom:
+          they are still in flight, and wait in the band below the lanes. Click one there to drop,
+          delay, duplicate or hurry it. Click a row to see the step in the inspector. Click an
+          operator's name for its faults: crash it, take it down, stall its chain writer, or make
+          it deal shares that fail their proof.
+        </p>
+        <p>
+          Keys: <kbd>→</kbd> or <kbd>N</kbd> steps, <kbd>Space</kbd> plays, <kbd>J</kbd> and
+          <kbd>K</kbd> walk the rows, <kbd>Esc</kbd> closes.
+        </p>
+        <button id="help-close" class="btn" type="button">Close</button>
+      </div>
+    </div>
+    <div id="popover" class="popover" hidden></div>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </body>
+</html>

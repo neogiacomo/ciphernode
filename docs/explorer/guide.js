@@ -9,6 +9,7 @@ const crateGuide = {
   "e3-jobs": ["Cryptographic jobs", 15],
   "e3-node": ["Node runtime", 12],
   "e3-sim": ["Committee simulator", 17],
+  "e3-playground": ["Interactive playground", 17],
 };
 
 const concepts = {
