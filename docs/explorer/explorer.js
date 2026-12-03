@@ -1,10 +1,12 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
-const repository = "https://github.com/neogiacomo/ciphernode/blob/main/";
-const defaults = { crate: "e3-engine", concept: "dkg" };
+const repository = "https://github.com/theinterfold/ciphernode/blob/main/";
+const defaults = { crate: "e3-engine", concept: "dkg", book: "readme" };
 const lastSelected = { ...defaults };
-const items = { crate: {}, concept: concepts };
+const items = { crate: {}, concept: concepts, book };
+const indexTitles = { crate: "Workspace crates", concept: "Protocol concepts", book: "Book" };
+const sourceLabels = { crate: "Cargo.toml ↗", concept: "Source code ↗", book: "Markdown ↗" };
 
 for (const [name, crate] of Object.entries(workspace.crates)) {
   const [role, chapter] = crateGuide[name] ?? ["Workspace crate", 2];
@@ -24,15 +26,24 @@ function itemLink(kind, id, className) {
   return anchor;
 }
 
+// A hash names a view, and for a book page also a section: #book/08-dkg/4-the-roster.
+function route(hash) {
+  const [kind, id, section] = hash.slice(1).split("/");
+  if (Object.hasOwn(items, kind) && Object.hasOwn(items[kind], id)) return { kind, id, section };
+  return null;
+}
+
+function pageLink(file, section) {
+  return `#book/${file.match(/([\w-]+)\.md$/)[1].toLowerCase()}${section ? `/${section}` : ""}`;
+}
+
 function selection() {
-  const [kind, id] = location.hash.slice(1).split("/");
-  if (Object.hasOwn(items, kind) && Object.hasOwn(items[kind], id)) return { kind, id };
-  return { kind: "crate", id: defaults.crate };
+  return route(location.hash) ?? { kind: "crate", id: defaults.crate };
 }
 
 function renderIndex(kind, selected) {
   const entries = Object.entries(items[kind]);
-  byId("index-title").textContent = kind === "crate" ? "Workspace crates" : "Protocol concepts";
+  byId("index-title").textContent = indexTitles[kind];
   byId("index-count").textContent = String(entries.length).padStart(2, "0");
   const index = byId("index");
   const picker = byId("picker");
@@ -40,7 +51,12 @@ function renderIndex(kind, selected) {
   picker.replaceChildren();
   for (const [i, [id, item]] of entries.entries()) {
     const link = itemLink(kind, id, "index-link");
-    const number = element("span", "index-number", String(i + 1).padStart(2, "0"));
+    const marker = kind === "book" ? item.marker : String(i + 1);
+    const number = element(
+      "span",
+      "index-number",
+      /\d/.test(marker) ? marker.padStart(2, "0") : marker,
+    );
     number.setAttribute("aria-hidden", "true");
     link.prepend(number);
     if (id === selected) link.setAttribute("aria-current", "page");
@@ -150,8 +166,8 @@ function renderContext(kind, id, item) {
   const chapter = workspace.chapters[item.chapter];
   byId("excerpt").textContent = chapter.excerpt;
   const chapterLink = byId("chapter-link");
-  chapterLink.href = repository + chapter.source + (item.section ? `#${item.section}` : "");
-  chapterLink.textContent = `Chapter ${item.chapter} · ${chapter.title} ↗`;
+  chapterLink.href = pageLink(chapter.source, item.section);
+  chapterLink.textContent = `Chapter ${item.chapter} · ${chapter.title} →`;
 
   byId("related-title").textContent = crate ? "Related concepts" : "Related crates";
   const related = crate
@@ -174,24 +190,76 @@ function renderContext(kind, id, item) {
   }
 }
 
-function render() {
-  const { kind, id } = selection();
-  const item = items[kind][id];
-  lastSelected[kind] = id;
-  document.title = `${item.title} · Ciphernode explorer`;
-  byId("item-kind").textContent =
-    kind === "crate" ? `Crate / ${item.role}` : `Concept / Chapter ${item.chapter}`;
-  byId("item-title").textContent = item.title;
-  byId("description").textContent = item.description;
-  const source = byId("source-link");
-  source.href = repository + item.source;
-  source.textContent = kind === "crate" ? "Cargo.toml ↗" : "Source code ↗";
-  renderIndex(kind, id);
-  renderMap(kind, id, item);
-  renderContext(kind, id, item);
+// Book links are relative to docs/book/. A page of the book opens here; anything else in the
+// repository opens on GitHub.
+function bookLink(target, page) {
+  if (target.startsWith("#")) return `#book/${page}/${target.slice(1)}`;
+  const base = "https://repository.invalid/docs/book/";
+  const url = new URL(target, base);
+  if (url.origin !== new URL(base).origin) return target;
+  const path = url.pathname.slice(1);
+  if (/^docs\/book\/[\w-]+\.md$/.test(path)) return pageLink(path, url.hash.slice(1));
+  return repository + path + url.hash;
 }
 
-byId("appendix-link").href = repository + "docs/book/appendix-d-dependencies.md";
+function crateLink(text) {
+  return Object.hasOwn(items.crate, text) ? `#crate/${text}` : null;
+}
+
+let shownPage = null;
+
+function renderPage(id, item) {
+  if (shownPage === id) return;
+  shownPage = id;
+  const links = { link: (target) => bookLink(target, id), code: crateLink };
+  byId("reader").replaceChildren(renderMarkdown(item.text, links));
+}
+
+function kicker(kind, item) {
+  if (kind === "crate") return `Crate / ${item.role}`;
+  if (kind === "concept") return `Concept / Chapter ${item.chapter}`;
+  if (!item.marker) return "Book / Contents";
+  return `Book / ${/\d/.test(item.marker) ? "Chapter" : "Appendix"} ${item.marker}`;
+}
+
+function render() {
+  const { kind, id, section } = selection();
+  const item = items[kind][id];
+  const reading = kind === "book";
+  lastSelected[kind] = id;
+  document.title = `${item.title} · Ciphernode explorer`;
+  byId("item-kind").textContent = kicker(kind, item);
+  byId("item-title").textContent = item.title;
+  byId("description").textContent = item.description ?? "";
+  byId("description").hidden = reading;
+  const source = byId("source-link");
+  source.href = repository + item.source;
+  source.textContent = sourceLabels[kind];
+  renderIndex(kind, id);
+  byId("map").hidden = reading;
+  byId("context").hidden = reading;
+  byId("reader").hidden = !reading;
+  if (reading) {
+    byId("external").hidden = true;
+    renderPage(id, item);
+  } else {
+    renderMap(kind, id, item);
+    renderContext(kind, id, item);
+  }
+  return reading && section;
+}
+
+// Scroll to a book section, or bring the title back after a link far down a long page.
+function reveal(section) {
+  const title = byId("item-title");
+  const heading =
+    section && byId("reader").querySelector(`[data-section="${CSS.escape(section)}"]`);
+  if (heading) heading.scrollIntoView();
+  else if (title.getBoundingClientRect().top < 0) title.scrollIntoView();
+  return heading || title;
+}
+
+byId("appendix-link").href = "#book/appendix-d-dependencies";
 byId("picker").addEventListener("change", (event) => {
   location.hash = `${selection().kind}/${event.target.value}`;
 });
@@ -201,8 +269,8 @@ document.querySelector(".skip").addEventListener("click", (event) => {
 });
 window.addEventListener("hashchange", () => {
   const usingPicker = document.activeElement === byId("picker");
-  render();
-  if (!usingPicker) byId("item-title").focus({ preventScroll: true });
+  const target = reveal(render());
+  if (!usingPicker) target.focus({ preventScroll: true });
 });
-render();
+reveal(render());
 new ResizeObserver(drawConnections).observe(byId("plot"));

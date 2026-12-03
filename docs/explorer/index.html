@@ -12,6 +12,8 @@
     <link rel="stylesheet" href="explorer.css" />
     <script defer src="workspace.js"></script>
     <script defer src="guide.js"></script>
+    <script defer src="book.js"></script>
+    <script defer src="markdown.js"></script>
     <script defer src="explorer.js"></script>
   </head>
   <body>
@@ -22,11 +24,8 @@
           <strong>Cipher<span class="brand-node">node</span></strong
           ><span class="version">v2</span>
         </div>
-        <a
-          class="book-home"
-          href="https://github.com/neogiacomo/ciphernode/blob/main/docs/book/README.md"
-        >
-          Read the book <span aria-hidden="true">↗</span>
+        <a class="book-home" href="#book/readme">
+          Read the book <span aria-hidden="true">→</span>
         </a>
       </div>
     </header>
@@ -35,11 +34,12 @@
       <div class="intro">
         <div>
           <h1>Architecture explorer</h1>
-          <p>Follow a dependency, explore a protocol concept, or find its chapter in the book.</p>
+          <p>Follow a dependency, explore a protocol concept, or read its chapter in the book.</p>
         </div>
-        <nav class="modes" aria-label="Map view">
+        <nav class="modes" aria-label="View">
           <a id="crate-mode" href="#crate/e3-engine">Crates</a>
           <a id="concept-mode" href="#concept/dkg">Concepts</a>
+          <a id="book-mode" href="#book/readme">Book</a>
         </nav>
       </div>
 
@@ -67,7 +67,9 @@
             <p id="description"></p>
           </header>
 
-          <figure class="diagram" aria-labelledby="map-title">
+          <div id="reader" class="reader md" hidden></div>
+
+          <figure id="map" class="diagram" aria-labelledby="map-title">
             <div class="diagram-bar">
               <h3 id="map-title"></h3>
               <span id="link-count"></span>
@@ -110,7 +112,7 @@
             <figcaption id="caption"></figcaption>
           </figure>
 
-          <div class="context">
+          <div id="context" class="context">
             <section aria-labelledby="book-title">
               <h3 id="book-title" class="eyebrow">From the book</h3>
               <blockquote id="excerpt"></blockquote>

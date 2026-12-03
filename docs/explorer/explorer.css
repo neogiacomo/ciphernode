@@ -122,7 +122,7 @@ select:focus-visible {
 .book-home:hover,
 .source-link:hover,
 .book-link:hover,
-details a:hover {
+#external a:hover {
   text-decoration: underline;
 }
 .book-home span {
@@ -350,7 +350,7 @@ blockquote {
 .related-link::after {
   content: " →";
 }
-details {
+#external {
   border-top: 1px solid;
   margin-top: 25px;
   padding-top: 12px;
@@ -359,10 +359,10 @@ details {
 summary {
   cursor: pointer;
 }
-details p {
+#external p {
   margin-top: 10px;
 }
-details a {
+#external a {
   text-decoration: underline;
 }
 #packages {
@@ -374,6 +374,114 @@ details a {
 }
 .package {
   font-size: 12px;
+}
+
+.index-number {
+  min-width: 2ch;
+}
+
+.reader {
+  margin-top: 21px;
+  padding-top: 26px;
+  border-top: 1px solid;
+}
+.md {
+  font-size: 15px;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+}
+/* Zero-specificity resets, so the spacing rules below always win. */
+.md :where(ul, ol, pre, hr) {
+  margin: 0;
+}
+.md > * + *,
+.md blockquote > * + * {
+  margin-top: 14px;
+}
+.md li > * + *,
+.md li + li {
+  margin-top: 6px;
+}
+.md > h3 {
+  margin-top: 40px;
+}
+.md > h4 {
+  margin-top: 28px;
+}
+.md h3 {
+  font-size: 20px;
+  line-height: 1.3;
+}
+.md h4 {
+  font-size: 16px;
+}
+.md [data-section]:focus {
+  outline: none;
+}
+.md > :is(p, ul, ol, blockquote, h3, h4) {
+  max-width: 80ch;
+}
+.md ul,
+.md ol {
+  padding-left: 3ch;
+}
+.md hr {
+  border: 0;
+  border-top: 1px solid;
+}
+.md a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.md code,
+.md pre {
+  font: inherit;
+}
+.md pre,
+.table-wrap {
+  overflow-x: auto;
+}
+/* Code is the one place with color: GitHub's light syntax palette, and a tint on inline code. */
+.md :not(pre) > code {
+  padding: 0.1em 0.3em;
+  background: #eff1f3;
+}
+.md .tok-keyword {
+  color: #cf222e;
+}
+.md :is(.tok-type, .tok-lifetime) {
+  color: #953800;
+}
+.md :is(.tok-function, .tok-macro) {
+  color: #8250df;
+}
+.md :is(.tok-constant, .tok-number, .tok-attribute) {
+  color: #0550ae;
+}
+.md .tok-string {
+  color: #0a3069;
+}
+.md .tok-comment {
+  color: #6e7781;
+  font-style: italic;
+}
+.md pre {
+  padding: 12px 14px;
+  border: 1px solid;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.md table {
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.md th,
+.md td {
+  padding: 7px 10px;
+  border: 1px solid;
+  text-align: left;
+  vertical-align: top;
 }
 
 @media (max-width: 900px) {
