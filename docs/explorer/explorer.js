@@ -259,6 +259,39 @@ function reveal(section) {
   return heading || title;
 }
 
+// The head of index.html has set the theme. The switch changes it and remembers the choice;
+// until the reader makes one, the theme follows the system's.
+const themeKey = "explorer-theme";
+const themeButtons = byId("theme").querySelectorAll("button");
+
+function chosenTheme() {
+  try {
+    return localStorage.getItem(themeKey);
+  } catch {
+    return null;
+  }
+}
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  for (const button of themeButtons) {
+    button.setAttribute("aria-pressed", String(button.value === theme));
+  }
+}
+
+for (const button of themeButtons) {
+  button.addEventListener("click", () => {
+    try {
+      localStorage.setItem(themeKey, button.value);
+    } catch {}
+    applyTheme(button.value);
+  });
+}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
+  if (!chosenTheme()) applyTheme(event.matches ? "dark" : "light");
+});
+applyTheme(document.documentElement.dataset.theme);
+
 byId("appendix-link").href = "#book/appendix-d-dependencies";
 byId("picker").addEventListener("change", (event) => {
   location.hash = `${selection().kind}/${event.target.value}`;

@@ -21,10 +21,18 @@
   unicode-range: U+0063-0065, U+006E-0070;
 }
 
+/* Two themes, black on white and white on black. Code takes GitHub's syntax colors for each. */
 :root {
   color-scheme: light;
   --paper: #fff;
   --ink: #000;
+  --code-tint: #eff1f3;
+  --tok-keyword: #cf222e;
+  --tok-type: #953800;
+  --tok-function: #8250df;
+  --tok-constant: #0550ae;
+  --tok-string: #0a3069;
+  --tok-comment: #6e7781;
   font:
     16px/1.5 OpenMono,
     ui-monospace,
@@ -32,6 +40,18 @@
   color: var(--ink);
   background: var(--paper);
   accent-color: var(--ink);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #000;
+  --ink: #fff;
+  --code-tint: #2c2f34;
+  --tok-keyword: #ff7b72;
+  --tok-type: #ffa657;
+  --tok-function: #d2a8ff;
+  --tok-constant: #79c0ff;
+  --tok-string: #a5d6ff;
+  --tok-comment: #8b949e;
 }
 ::selection {
   color: var(--paper);
@@ -58,6 +78,7 @@ a {
   text-decoration: none;
 }
 a:focus-visible,
+button:focus-visible,
 summary:focus-visible,
 select:focus-visible {
   outline: 2px solid var(--ink);
@@ -112,6 +133,31 @@ select:focus-visible {
   font-size: 12px;
   border-left: 1px solid;
   padding-left: 10px;
+}
+.masthead-tools {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+.theme {
+  display: flex;
+  border: 1px solid;
+}
+.theme button {
+  padding: 3px 10px;
+  border: 0;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+.theme button[aria-pressed="true"] {
+  color: var(--paper);
+  background: var(--ink);
+}
+.theme button[aria-pressed="false"]:hover {
+  text-decoration: underline;
 }
 .book-home,
 .source-link,
@@ -441,28 +487,28 @@ summary {
 .table-wrap {
   overflow-x: auto;
 }
-/* Code is the one place with color: GitHub's light syntax palette, and a tint on inline code. */
+/* Code is the one place with color: syntax colors, and a tint on inline code. */
 .md :not(pre) > code {
   padding: 0.1em 0.3em;
-  background: #eff1f3;
+  background: var(--code-tint);
 }
 .md .tok-keyword {
-  color: #cf222e;
+  color: var(--tok-keyword);
 }
 .md :is(.tok-type, .tok-lifetime) {
-  color: #953800;
+  color: var(--tok-type);
 }
 .md :is(.tok-function, .tok-macro) {
-  color: #8250df;
+  color: var(--tok-function);
 }
 .md :is(.tok-constant, .tok-number, .tok-attribute) {
-  color: #0550ae;
+  color: var(--tok-constant);
 }
 .md .tok-string {
-  color: #0a3069;
+  color: var(--tok-string);
 }
 .md .tok-comment {
-  color: #6e7781;
+  color: var(--tok-comment);
   font-style: italic;
 }
 .md pre {
@@ -580,5 +626,9 @@ summary {
   .related-link,
   .modes a {
     padding-block: 7px;
+  }
+  /* The Book tab below the header leads to the same page. */
+  .book-home {
+    display: none;
   }
 }
