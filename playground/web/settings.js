@@ -19,6 +19,15 @@ const DEFAULT_PREFS = {
   view: { order: "party", refused: true, ticks: true, motion: true },
 };
 
+/// What each committee size fixes: N members, H dealers in the roster, T + 1 shares to decrypt.
+const SIZES = {
+  minimum: { name: "Minimum", n: 3, h: 2, t: 1 },
+  micro: { name: "Micro", n: 9, h: 5, t: 4 },
+  small: { name: "Small", n: 19, h: 14, t: 9 },
+};
+/// As many operators as the server takes in a world.
+const MAX_OPERATORS = 24;
+
 function loadPrefs() {
   try {
     const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}");
@@ -79,11 +88,23 @@ function renderSettingsLive() {
 
 // ---- Controls ------------------------------------------------------------------------------
 
+/// A labelled control, with a hint below it: a line of text, or a node.
 function field(label, control, hint) {
   const node = el("label", "field");
   node.append(el("span", null, label), control);
-  if (hint) node.append(el("small", null, hint));
+  if (hint) node.append(typeof hint === "string" ? el("small", null, hint) : hint);
   return node;
+}
+
+/// Whether `operators` are enough for a committee of `size`; a warning when they are not.
+function sizeHint(size, operators, where) {
+  const { name, n } = SIZES[size];
+  if (operators >= n) return el("small", null, `${name} needs ${n} operators; ${where} has ${operators}.`);
+  return el(
+    "small",
+    "warn",
+    `${name} needs ${n} operators, and ${where} has ${operators}: the request fails. That is an experiment too.`,
+  );
 }
 
 function numberInput(value, min, max, onChange, step = 1) {
@@ -342,12 +363,13 @@ function termsSettings() {
       "Committee",
       choice(
         terms.size,
-        [
-          ["minimum", "Minimum · N 3, H 2, T 1"],
-          ["micro", "Micro · N 9, H 5, T 4"],
-        ],
+        Object.entries(SIZES).map(([size, { name, n, h, t }]) => [
+          size,
+          `${name} · N ${n}, H ${h}, T ${t}`,
+        ]),
         (size) => change({ size }),
       ),
+      sizeHint(terms.size, store.operators.length, "this world"),
     ),
     field("The requester computes for", compute, "After the key is published."),
     field("The seed comes after", secs("seed"), "From the request."),
@@ -382,13 +404,14 @@ function worldSettings() {
   const change = (update) => {
     Object.assign(world, update);
     savePrefs();
+    renderSettings();
   };
   const fields = el("div", "fields");
   fields.append(
     field(
       "Operators",
-      numberInput(world.operators, 1, 16, (operators) => change({ operators })),
-      "Fewer than the committee needs is an experiment too: the request fails.",
+      numberInput(world.operators, 1, MAX_OPERATORS, (operators) => change({ operators })),
+      sizeHint(prefs.terms.size, world.operators, "the new world"),
     ),
     field(
       "Seed",

@@ -13,6 +13,9 @@ const GAP_H = 18;
 const TIME_W = 66;
 const MIN_LANE = 150;
 const MAX_LANE = 250;
+/// With more operators than this, lanes narrow down to `DENSE_LANE` to fit more on screen.
+const DENSE_AFTER = 12;
+const DENSE_LANE = 118;
 /// Time jumps longer than this get a marker between rows.
 const GAP_SECS = 60;
 const STAGES = ["Requested", "CommitteeFinalized", "KeyPublished", "CiphertextReady", "Complete"];
@@ -195,7 +198,35 @@ function send(command, options = {}) {
   return queue;
 }
 
-async function post(command, { animate = false, quiet = false } = {}) {
+let busy = 0;
+let busyTimer = null;
+
+/// A command that takes a while says so where the next delivery is shown: a Small committee's
+/// run to its key is thousands of steps.
+function working(on) {
+  busy += on ? 1 : -1;
+  clearTimeout(busyTimer);
+  if (busy > 0) {
+    busyTimer = setTimeout(() => {
+      $("next").textContent = "working…";
+      document.body.classList.add("busy");
+    }, 300);
+  } else {
+    document.body.classList.remove("busy");
+    renderControls();
+  }
+}
+
+async function post(command, options) {
+  working(true);
+  try {
+    return await deliver(command, options);
+  } finally {
+    working(false);
+  }
+}
+
+async function deliver(command, { animate = false, quiet = false } = {}) {
   let reply;
   try {
     const response = await fetch("/api/command", {
@@ -317,7 +348,9 @@ function layout() {
   const order = laneOrder();
   const lanes = order.length + 1;
   const available = board.clientWidth - TIME_W;
-  const laneW = Math.max(MIN_LANE, Math.min(MAX_LANE, Math.floor(available / lanes)));
+  const narrowest = order.length > DENSE_AFTER ? DENSE_LANE : MIN_LANE;
+  const laneW = Math.max(narrowest, Math.min(MAX_LANE, Math.floor(available / lanes)));
+  board.classList.toggle("dense", laneW < MIN_LANE);
   const width = Math.max(TIME_W + lanes * laneW, board.clientWidth);
   const changed =
     laneW !== view.laneW || width !== view.width || order.join() !== view.order.join();
@@ -1413,6 +1446,14 @@ const SCENARIOS = [
       const network = { ...PLAIN.network, latency: { min: 1, max: 3 }, drop: 0.1, duplicate: 0.2 };
       await reset({ ...PLAIN, operators: 10, terms: { ...PLAIN.terms, size: "micro" }, network });
       return "Look for red crosses on the wires: messages that never arrived.";
+    },
+  },
+  {
+    title: "A Small committee",
+    text: "22 operators, N 19, H 14, T 9: the lottery leaves 3 out, 14 dealers make the key, and 10 shares decrypt. Thousands of deliveries: use Run to.",
+    run: async () => {
+      await reset({ ...PLAIN, operators: 22, terms: { ...PLAIN.terms, size: "small" } });
+      return 'Run to "has its committee", then to "has its key published". Each member checks the 18 others, so the DKG takes thousands of deliveries.';
     },
   },
 ];

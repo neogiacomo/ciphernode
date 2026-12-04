@@ -13,7 +13,8 @@ use e3_protocol::UnixSecs;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
-pub const MAX_OPERATORS: u64 = 16;
+/// Enough for a Small committee, 19 members, with a few operators the lottery leaves out.
+pub const MAX_OPERATORS: u64 = 24;
 /// The longest time any setting names: a week.
 const LONGEST: UnixSecs = 7 * 24 * 60 * 60;
 
@@ -22,6 +23,7 @@ const LONGEST: UnixSecs = 7 * 24 * 60 * 60;
 pub enum Size {
     Minimum,
     Micro,
+    Small,
 }
 
 impl Size {
@@ -29,6 +31,7 @@ impl Size {
         match self {
             Size::Minimum => CiphernodesCommitteeSize::Minimum,
             Size::Micro => CiphernodesCommitteeSize::Micro,
+            Size::Small => CiphernodesCommitteeSize::Small,
         }
     }
 }

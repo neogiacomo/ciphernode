@@ -506,6 +506,23 @@ input[type="number"] {
   color: var(--chain);
 }
 
+/* Many operators, as in a Small committee: narrower lanes, tighter cards and chips. */
+.board.dense .card {
+  padding: 6px 7px 7px;
+  font-size: 10.5px;
+}
+.board.dense .card-name {
+  font-size: 12px;
+}
+.board.dense .band-cell {
+  padding: 5px 4px 6px;
+}
+.board.dense .chip {
+  gap: 3px;
+  padding: 1px 3px 1px 3px;
+  font-size: 10px;
+}
+
 .body {
   position: relative;
   flex: 1 0 auto;
@@ -1566,6 +1583,9 @@ input[type="number"] {
   color: var(--muted);
   font-size: 11px;
 }
+.field small.warn {
+  color: var(--fault);
+}
 .field .inputs {
   display: flex;
   align-items: center;
@@ -1643,6 +1663,25 @@ input[type="number"] {
 @media (prefers-reduced-motion: reduce) {
   .tour-spot {
     transition: none;
+  }
+}
+
+/* A command that takes a while: a long run, or a world with many operators. */
+body.busy {
+  cursor: progress;
+}
+body.busy #next {
+  color: var(--ink);
+  animation: working 0.8s ease-in-out infinite alternate;
+}
+@keyframes working {
+  to {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.busy #next {
+    animation: none;
   }
 }
 .tour-card {

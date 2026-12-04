@@ -13,6 +13,9 @@ cargo run -p e3-playground -- --open  # or let it open the browser
 `--port PORT` picks another port. Without it, the playground takes 4747, or any free port if 4747 is
 taken. The first build compiles the workspace's shared crates (see the main README).
 
+A Small committee takes thousands of deliveries. A debug build runs one from its request to its
+plaintext in about 10 s, a release build (`cargo run --release -p e3-playground`) in about 2.
+
 ## What you see
 
 **Take the tour** in the page's header walks through it in two parts. The first points at each part
@@ -49,8 +52,8 @@ late, cut it off from the network, or change its tickets for the next request.
 | -------- | ------------------------------------------------------------------------------------------------- |
 | Network  | How long gossip takes, how much is lost or arrives twice; each operator's own delay, loss and cut |
 | Timing   | How long a proof, a check, a fetch and a call's inclusion take, each as a span of seconds         |
-| E3 terms | The committee size and the timeouts of the E3s you request next                                   |
-| World    | The operators, the seed, the snapshot interval and the tickets of a new world                     |
+| E3 terms | The committee size (Minimum, Micro or Small) and the timeouts of the E3s you request next         |
+| World    | The operators (up to 24), the seed, the snapshot interval and the tickets of a new world          |
 | View     | Lane order, and whether to show refused messages, idle timers and animations                      |
 
 The network and the timing apply at once to what is sent from then on. The rest is kept in the
@@ -70,6 +73,7 @@ browser.
 | Slow proofs                       | Proofs that take minutes, and a DKG that stretches over its window  | 8      |
 | The requester never computes      | Failure in turns, settlement, and every node letting the E3 go      | 11     |
 | A lossy Micro committee           | Re-sends that make up for lost and duplicated messages              | 7      |
+| A Small committee                 | 19 of 22 operators, a roster of 14 dealers, 10 shares to decrypt    | 1, 8   |
 
 ## What is real
 

@@ -238,6 +238,27 @@ fn a_micro_committee_decrypts_under_loss_duplicates_and_delays() {
 }
 
 #[test]
+fn a_small_committee_decrypts_with_operators_left_out() {
+    let mut world = world(Setup {
+        operators: 22,
+        terms: Terms {
+            size: Size::Small,
+            ..Terms::default()
+        },
+        ..Setup::default()
+    });
+    stage(&mut world, "KeyPublished");
+    // N 19 of the 22 operators, and a roster of H 14 dealers.
+    assert_eq!(
+        world.committee(1).map(|committee| committee.len()),
+        Some(19)
+    );
+    assert_eq!(world.roster(1).len(), 14);
+    ended(&mut world);
+    assert_eq!(world.stage(1), Some(Stage::Complete));
+}
+
+#[test]
 fn two_e3s_run_side_by_side() {
     let mut world = world(Setup::default());
     until(&mut world, Until::Time { at: 50 });
