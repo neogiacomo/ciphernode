@@ -18,11 +18,11 @@ mod report;
 pub use report::{Body, Event};
 
 use crate::{
-    contracts::{Contracts, RELEASE_DELAY, SEED_DELAY},
+    contracts::{Contracts, RELEASE_DELAY},
+    settings::{Network, Setup, Span, Terms, Timing},
     view::{self, e3_number, Label, Names},
 };
 use alloy_primitives::{Address, B256, U256};
-use e3_committee::CiphernodesCommitteeSize;
 use e3_engine::{EffectKey, Engine, MemoryStore, Pending, Store};
 use e3_protocol::{
     dkg::DkgWork,
@@ -40,102 +40,10 @@ use report::{EffectView, FactView, RestartView, StepView, TxView};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const MAX_OPERATORS: u64 = 16;
 /// A run stops after this many deliveries, whatever it waits for.
 pub const MAX_RUN: usize = 20_000;
 /// The registry's chain.
 const CHAIN_ID: u64 = 1;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Size {
-    Minimum,
-    Micro,
-}
-
-impl Size {
-    pub fn committee(self) -> CiphernodesCommitteeSize {
-        match self {
-            Size::Minimum => CiphernodesCommitteeSize::Minimum,
-            Size::Micro => CiphernodesCommitteeSize::Micro,
-        }
-    }
-}
-
-/// What a new world starts with.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Setup {
-    pub operators: u64,
-    /// The size of the first E3's committee.
-    pub size: Size,
-    /// Fixes the committee seed, the delays and the mock jobs' bytes.
-    pub seed: u64,
-    /// The engine snapshots a node's state every this many steps.
-    pub snapshot_every: u64,
-    /// How long the requester computes after the key's publication; it never publishes when
-    /// `None`.
-    pub compute: Option<UnixSecs>,
-}
-
-impl Default for Setup {
-    fn default() -> Self {
-        Self {
-            operators: 4,
-            size: Size::Minimum,
-            seed: 7,
-            snapshot_every: 10,
-            compute: Some(300),
-        }
-    }
-}
-
-impl Setup {
-    pub fn check(&self) -> Result<(), String> {
-        if !(1..=MAX_OPERATORS).contains(&self.operators) {
-            return Err(format!("a world has 1 to {MAX_OPERATORS} operators"));
-        }
-        if !(1..=1_000).contains(&self.snapshot_every) {
-            return Err("snapshots come every 1 to 1,000 steps".into());
-        }
-        Ok(())
-    }
-}
-
-/// How the network carries what is in flight.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Network {
-    /// Gossip, job results, fetches and transactions take one to this many seconds.
-    pub delay: UnixSecs,
-    /// The chance that a gossip message never reaches a peer.
-    pub drop: f64,
-    /// The chance that a gossip message reaches a peer twice.
-    pub duplicate: f64,
-}
-
-impl Default for Network {
-    fn default() -> Self {
-        Self {
-            delay: 1,
-            drop: 0.0,
-            duplicate: 0.0,
-        }
-    }
-}
-
-impl Network {
-    pub fn check(&self) -> Result<(), String> {
-        let chance = 0.0..=1.0;
-        if !(1..=600).contains(&self.delay) {
-            return Err("the delay is 1 to 600 seconds".into());
-        }
-        if !chance.contains(&self.drop) || !chance.contains(&self.duplicate) {
-            return Err("a chance is between 0 and 1".into());
-        }
-        Ok(())
-    }
-}
 
 /// Where an item waits in flight: its due time, its priority within that second, its number.
 type Slot = (UnixSecs, u8, u64);
@@ -169,7 +77,7 @@ enum What {
     /// The chain reader has read every confirmed log once since the node started.
     CaughtUp { to: usize },
     /// A call the contracts execute when it lands.
-    Tx { from: Party, call: Call },
+    Tx { from: Party, call: Box<Call> },
 }
 
 /// The effect an input answers, and what its life depends on.
@@ -186,9 +94,13 @@ enum Flight {
     Gossip,
     Job,
     Signature,
-    Blobs { attempt: u32 },
+    Blobs {
+        attempt: u32,
+    },
     Ciphertext,
     Eligibility,
+    /// The operator's own setting, such as draining.
+    Setting,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +109,7 @@ enum Party {
     Requester,
     Randomness,
     Governance,
+    Registry,
 }
 
 #[derive(Clone, Debug)]
@@ -204,8 +117,7 @@ enum Call {
     Operator(Submission),
     Request {
         e3: E3Id,
-        size: Size,
-        compute: Option<UnixSecs>,
+        terms: Terms,
     },
     Seed {
         e3: E3Id,
@@ -217,16 +129,22 @@ enum Call {
     Release {
         e3: E3Id,
     },
+    /// The bonding registry changes an operator's standing.
+    Registry {
+        operator: u64,
+        fact: ChainFact,
+    },
 }
 
 impl Call {
-    fn e3(&self) -> E3Id {
+    fn e3(&self) -> Option<E3Id> {
         match self {
-            Call::Operator(submission) => submission.e3,
+            Call::Operator(submission) => Some(submission.e3),
             Call::Request { e3, .. }
             | Call::Seed { e3 }
             | Call::Ciphertext { e3, .. }
-            | Call::Release { e3 } => *e3,
+            | Call::Release { e3 } => Some(*e3),
+            Call::Registry { .. } => None,
         }
     }
 }
@@ -283,6 +201,12 @@ pub enum Until {
     },
     /// A call that lands with a fact.
     Fact,
+    /// A step whose input has this name, and this kind when one is given: `announced Ready`.
+    Step {
+        input: String,
+        #[serde(default)]
+        source: Option<String>,
+    },
     /// Nothing is in flight.
     Idle,
 }
@@ -297,6 +221,7 @@ pub struct World {
     run: u64,
     setup: Setup,
     network: Network,
+    timing: Timing,
     now: UnixSecs,
     rng: ChaCha8Rng,
     names: Names,
@@ -315,8 +240,8 @@ pub struct World {
     /// Each step's operator and place in its journal, by event.
     steps: BTreeMap<u64, (usize, usize)>,
     requested: u64,
-    /// Gossip the network lost in the step being applied: the lane, the message and its E3.
-    lost: Vec<(u64, Label, E3Id)>,
+    /// Gossip the network lost in the step being applied: the lane, the message, its E3, and why.
+    lost: Vec<(u64, Label, E3Id, &'static str)>,
     /// While the registry is set up at time 0.
     setting_up: bool,
 }
@@ -398,8 +323,9 @@ impl World {
             run,
             rng: ChaCha8Rng::seed_from_u64(setup.seed),
             jobs: MockJobs::new(setup.seed),
+            network: setup.network.clone(),
+            timing: setup.timing,
             setup,
-            network: Network::default(),
             now: 0,
             names,
             operators,
@@ -420,7 +346,9 @@ impl World {
             world.step();
         }
         world.setting_up = false;
-        world.request(world.setup.size, world.setup.compute);
+        world
+            .request(world.setup.terms)
+            .expect("the setup's terms were checked");
         world
     }
 
@@ -442,7 +370,7 @@ impl World {
                 },
                 ChainFact::TicketBalance {
                     operator,
-                    balance: U256::from(10),
+                    balance: U256::from(self.setup.tickets),
                 },
                 ChainFact::BondOwner {
                     operator,
@@ -467,11 +395,16 @@ impl World {
             item: None,
             sent: None,
             setup: true,
+            summary: String::new(),
             body: Body::Tx(TxView {
                 from: "governance".into(),
                 from_lane: None,
                 name: "Registry".into(),
-                detail: format!("{} operators, each with ten tickets", self.operators.len()),
+                detail: format!(
+                    "{} operators, each with {} tickets",
+                    self.operators.len(),
+                    self.setup.tickets
+                ),
                 link: None,
                 accepted: true,
                 reason: None,
@@ -534,7 +467,7 @@ impl World {
                 }
             }
             What::CaughtUp { to } => self.caught_up(to, &item),
-            What::Tx { from, call } => self.land(from, call, &item),
+            What::Tx { from, call } => self.land(from, *call, &item),
         }
         true
     }
@@ -569,6 +502,15 @@ impl World {
                     .iter()
                     .any(|event| matches!(&event.body, Body::Tx(tx) if !tx.facts.is_empty())),
                 Until::Idle => self.queue.is_empty(),
+                Until::Step { input, source } => self.events[start..].iter().any(|event| {
+                    let Body::Step(step) = &event.body else {
+                        return false;
+                    };
+                    step.input.name == *input
+                        && source
+                            .as_ref()
+                            .is_none_or(|source| step.input.kind == *source)
+                }),
             };
             if reached {
                 if let Until::Time { at } = until {
@@ -586,17 +528,25 @@ impl World {
         }
     }
 
-    /// The requester asks for an E3; its transaction lands a second later.
-    pub fn request(&mut self, size: Size, compute: Option<UnixSecs>) -> u64 {
+    /// The requester asks for an E3 on `terms`; its transaction lands a second later.
+    pub fn request(&mut self, terms: Terms) -> Result<u64, String> {
+        terms.check()?;
         self.requested += 1;
         let call = Call::Request {
             e3: e3(self.requested),
-            size,
-            compute,
+            terms,
         };
         let from = Party::Requester;
-        self.send(self.now + 1, NORMAL, None, What::Tx { from, call });
-        self.requested
+        self.send(
+            self.now + 1,
+            NORMAL,
+            None,
+            What::Tx {
+                from,
+                call: Box::new(call),
+            },
+        );
+        Ok(self.requested)
     }
 
     /// The node stops without warning and starts again on its store.
@@ -635,6 +585,7 @@ impl World {
                     item: None,
                     sent: None,
                     setup: false,
+                    summary: String::new(),
                     body: Body::Offline { abandoned },
                 });
                 Ok(())
@@ -659,8 +610,16 @@ impl World {
                     self.acknowledge(to, key);
                     let from = Party::Operator(to);
                     let call = Call::Operator(submission);
-                    let at = self.now + self.delay();
-                    self.send(at, NORMAL, None, What::Tx { from, call });
+                    let at = self.now + self.draw(self.timing.inclusion);
+                    self.send(
+                        at,
+                        NORMAL,
+                        None,
+                        What::Tx {
+                            from,
+                            call: Box::new(call),
+                        },
+                    );
                 }
                 format!("op {number}'s chain writer runs again: it sends {count} held calls")
             }
@@ -696,8 +655,69 @@ impl World {
     }
 
     pub fn set_network(&mut self, network: Network) -> Result<(), String> {
-        network.check()?;
+        network.check(self.operators.len() as u64)?;
         self.network = network;
+        Ok(())
+    }
+
+    pub fn set_timing(&mut self, timing: Timing) -> Result<(), String> {
+        timing.check()?;
+        self.timing = timing;
+        Ok(())
+    }
+
+    /// The operator's drain setting, which its node takes as an input at once.
+    pub fn set_draining(&mut self, number: u64, draining: bool) -> Result<(), String> {
+        let to = self.index(number)?;
+        if self.operators[to].engine.is_none() {
+            return Err(format!("op {number} is down"));
+        }
+        let what = What::Input {
+            to,
+            input: Box::new(Input::Drain(draining)),
+            answers: None,
+            flight: Flight::Setting,
+        };
+        self.send(self.now, AT_ONCE, None, what);
+        Ok(())
+    }
+
+    /// The bonding registry changes the operator's ticket balance or activity; every node reads
+    /// the change from the chain.
+    pub fn set_registry(
+        &mut self,
+        number: u64,
+        tickets: Option<u64>,
+        active: Option<bool>,
+    ) -> Result<(), String> {
+        let to = self.index(number)?;
+        let operator = self.operators[to].address;
+        if tickets.is_some_and(|tickets| tickets > 1_000) {
+            return Err("an operator holds at most 1,000 tickets".into());
+        }
+        let facts = tickets
+            .map(|balance| ChainFact::TicketBalance {
+                operator,
+                balance: U256::from(balance),
+            })
+            .into_iter()
+            .chain(active.map(|active| ChainFact::OperatorActive { operator, active }));
+        for fact in facts.collect::<Vec<_>>() {
+            let at = self.now + self.draw(self.timing.inclusion);
+            let call = Call::Registry {
+                operator: number,
+                fact,
+            };
+            self.send(
+                at,
+                NORMAL,
+                None,
+                What::Tx {
+                    from: Party::Registry,
+                    call: Box::new(call),
+                },
+            );
+        }
         Ok(())
     }
 
@@ -738,6 +758,7 @@ impl World {
                     item: Some(item.id),
                     sent: Some(item.sent),
                     setup: false,
+                    summary: String::new(),
                     body: Body::Lost { input, reason },
                 });
             }
@@ -799,8 +820,11 @@ impl World {
         self.events.len() as u64 + 1
     }
 
-    fn push(&mut self, event: Event) {
+    fn push(&mut self, mut event: Event) {
         debug_assert_eq!(event.id, self.next_event());
+        if event.summary.is_empty() {
+            event.summary = self.summarize(&event);
+        }
         self.events.push(event);
     }
 
@@ -815,6 +839,7 @@ impl World {
             item: None,
             sent: None,
             setup: false,
+            summary: String::new(),
             body: Body::Note { text },
         });
     }
@@ -837,8 +862,14 @@ impl World {
         slot
     }
 
-    fn delay(&mut self) -> UnixSecs {
-        self.rng.random_range(1..=self.network.delay.max(1))
+    fn draw(&mut self, span: Span) -> UnixSecs {
+        span.draw(&mut self.rng)
+    }
+
+    /// Whether gossip can pass between two operators: not across the network's split.
+    fn linked(&self, a: usize, b: usize) -> bool {
+        let cut = |op: usize| self.network.link(self.operators[op].number).cut;
+        cut(a) == cut(b)
     }
 
     fn acknowledge(&mut self, to: usize, key: EffectKey) {
@@ -872,6 +903,7 @@ impl World {
                     item: Some(item.id),
                     sent: Some(item.sent),
                     setup: false,
+                    summary: String::new(),
                     body: Body::Lost {
                         input: view::input(&input, &self.names),
                         reason: format!("op {lane} was down"),
@@ -880,14 +912,15 @@ impl World {
             }
             return;
         }
-        // A peer that is down serves no blobs.
+        // A peer that is down, or across the network's split, serves no blobs.
+        let unreachable = |message: &e3_protocol::node::PeerMessage| {
+            self.operators
+                .iter()
+                .position(|op| op.address == message.sender)
+                .is_some_and(|from| self.operators[from].engine.is_none() || !self.linked(from, to))
+        };
         let input = match (flight, input) {
-            (Flight::Blobs { attempt }, Input::Peer(message))
-                if self
-                    .operators
-                    .iter()
-                    .any(|op| op.address == message.sender && op.engine.is_none()) =>
-            {
+            (Flight::Blobs { attempt }, Input::Peer(message)) if unreachable(&message) => {
                 Input::FetchFailed(FetchFailed {
                     e3: message.e3,
                     sender: message.sender,
@@ -913,6 +946,7 @@ impl World {
                         item: Some(item.id),
                         sent: Some(item.sent),
                         setup: self.setting_up,
+                        summary: String::new(),
                         body: Body::Refused {
                             input: view::input(&input, &self.names),
                             verdict: format!("{verdict:?}"),
@@ -964,6 +998,22 @@ impl World {
             passed.len(),
             "a step's first effects are its deadlines'"
         );
+        let asked: Vec<Effect> = pending.iter().map(|p| p.effect.clone()).collect();
+        let outside = matches!(
+            &input,
+            Input::Chain(ChainEvent {
+                fact: ChainFact::CommitteeFinalized { members, .. },
+                ..
+            }) if !members.contains(&operator.address)
+        );
+        let mut story = view::step_story(
+            operator.number,
+            &input,
+            admission.as_deref(),
+            &asked[..split],
+            &asked[split..],
+            &self.names,
+        );
         operator.engine = Some(engine);
         operator.journal.push((now, input));
         let seq = operator.journal.len() as u64;
@@ -982,6 +1032,23 @@ impl World {
         let operator = &self.operators[to];
         let lane = operator.number;
         let after = e3.and_then(|e3| view::phase(operator.node().expect("up"), &e3));
+        // A step with no effects can still move the node on, or end its part in the E3.
+        const QUIET: &str = " Nothing follows from it yet.";
+        let quiet = story.ends_with(QUIET);
+        let left = before.is_some() && after.is_none();
+        if left || (quiet && before != after) {
+            if quiet {
+                story.truncate(story.len() - QUIET.len());
+            }
+            match (&after, left, outside) {
+                (_, true, true) => {
+                    story.push_str(" It is not on the committee, so it lets the E3 go.")
+                }
+                (_, true, false) => story.push_str(" It lets the E3 go."),
+                (Some(after), false, _) => story.push_str(&format!(" It moves on: {after}.")),
+                (None, false, _) => {}
+            }
+        }
         let stored = operator.store.read().expect("a memory store reads");
         let step = StepView {
             seq,
@@ -1006,6 +1073,7 @@ impl World {
             item: Some(item.id),
             sent: Some(item.sent),
             setup: self.setting_up,
+            summary: story,
             body: Body::Step(Box::new(step)),
         });
         self.report_losses(id);
@@ -1013,7 +1081,7 @@ impl World {
 
     /// A row for each gossip message the network lost in the step `cause`, in its peer's lane.
     fn report_losses(&mut self, cause: u64) {
-        for (lane, input, e3) in std::mem::take(&mut self.lost) {
+        for (lane, input, e3, reason) in std::mem::take(&mut self.lost) {
             let id = self.next_event();
             self.push(Event {
                 id,
@@ -1024,9 +1092,10 @@ impl World {
                 item: None,
                 sent: Some(self.now),
                 setup: self.setting_up,
+                summary: String::new(),
                 body: Body::Lost {
                     input,
-                    reason: "the network lost it".into(),
+                    reason: reason.into(),
                 },
             });
         }
@@ -1057,7 +1126,11 @@ impl World {
             Effect::Run(job) => {
                 let result = self.work(to, &job);
                 let input = Input::Job(JobDone { e3: job.e3, result });
-                let at = now + self.delay();
+                let span = match job.work.proves() {
+                    true => self.timing.proving,
+                    false => self.timing.checking,
+                };
+                let at = now + self.draw(span);
                 let flight = Flight::Job;
                 let what = What::Input {
                     to,
@@ -1083,20 +1156,32 @@ impl World {
                 view.status = "done";
                 let announced = Input::Announced(message.clone());
                 let label = view::input(&announced, &self.names);
+                let from = self.network.link(self.operators[to].number);
                 for peer in 0..self.operators.len() {
                     // The network hands a share only to its recipient.
                     if peer == to || !message.is_for(self.operators[peer].address) {
                         continue;
                     }
-                    if self.rng.random_bool(self.network.drop) {
-                        let lane = self.operators[peer].number;
+                    let lane = self.operators[peer].number;
+                    if !self.linked(to, peer) {
                         view.lost.push(lane);
-                        self.lost.push((lane, label.clone(), message.e3));
+                        self.lost
+                            .push((lane, label.clone(), message.e3, "the network is split"));
+                        continue;
+                    }
+                    // Each end's link can lose it as well as the network.
+                    let link = self.network.link(lane);
+                    let kept = (1.0 - self.network.drop) * (1.0 - from.drop) * (1.0 - link.drop);
+                    if self.rng.random_bool(1.0 - kept) {
+                        view.lost.push(lane);
+                        self.lost
+                            .push((lane, label.clone(), message.e3, "the network lost it"));
                         continue;
                     }
                     let copies = 1 + u32::from(self.rng.random_bool(self.network.duplicate));
                     for _ in 0..copies {
-                        let at = now + self.delay();
+                        let latency = self.draw(self.network.latency);
+                        let at = now + latency + from.latency + link.latency;
                         let what = What::Input {
                             to: peer,
                             input: Box::new(Input::Announced(message.clone())),
@@ -1114,17 +1199,24 @@ impl World {
                 } else {
                     self.acknowledge(to, key);
                     view.status = "done";
-                    let at = now + self.delay();
+                    let at = now + self.draw(self.timing.inclusion);
                     let from = Party::Operator(to);
                     let call = Call::Operator(submission);
-                    view.items
-                        .push(self.send(at, NORMAL, cause, What::Tx { from, call }));
+                    view.items.push(self.send(
+                        at,
+                        NORMAL,
+                        cause,
+                        What::Tx {
+                            from,
+                            call: Box::new(call),
+                        },
+                    ));
                 }
             }
             Effect::Fetch(fetch) => match self.available.get(&fetch.data.hash).copied() {
                 Some(blob) => {
                     let input = Input::Fetched(Fetched { e3: fetch.e3, blob });
-                    let at = now + self.delay();
+                    let at = now + self.draw(self.timing.fetching);
                     let what = What::Input {
                         to,
                         input: Box::new(input),
@@ -1136,7 +1228,7 @@ impl World {
                 None => view.status = "held",
             },
             Effect::FetchBlobs(BlobFetch { message, attempt }) => {
-                let at = now + self.delay();
+                let at = now + self.draw(self.timing.fetching);
                 let what = What::Input {
                     to,
                     input: Box::new(Input::Peer(message)),
@@ -1151,7 +1243,7 @@ impl World {
                     e3: read.e3,
                     eligible,
                 });
-                let at = now + self.delay();
+                let at = now + self.draw(self.timing.fetching);
                 let what = What::Input {
                     to,
                     input: Box::new(input),
@@ -1321,6 +1413,7 @@ impl World {
             item: None,
             sent: None,
             setup: false,
+            summary: String::new(),
             body: Body::Restart(RestartView {
                 why,
                 snapshot,
@@ -1406,6 +1499,7 @@ impl World {
             item: Some(item.id),
             sent: Some(item.sent),
             setup: false,
+            summary: String::new(),
             body: Body::CaughtUp { owed, over },
         });
         self.report_losses(id);
@@ -1417,6 +1511,7 @@ impl World {
         let now = self.now;
         let e3 = call.e3();
         let (name, detail) = self.call_label(&call);
+        let title = self.call_title(from, &call);
         let (link, outcome) = match call {
             Call::Operator(submission) => {
                 let Party::Operator(index) = from else {
@@ -1429,11 +1524,19 @@ impl World {
                         .execute(sender, submission.e3, &submission.transaction, now);
                 (link, outcome)
             }
-            Call::Request { e3, size, compute } => {
-                let fact = self.contracts.request(e3, size.committee(), compute, now);
+            Call::Request { e3, terms } => {
+                let fact = self.contracts.request(e3, terms, now);
                 let from = Party::Randomness;
                 let call = Call::Seed { e3 };
-                self.send(now + SEED_DELAY, NORMAL, Some(id), What::Tx { from, call });
+                self.send(
+                    now + terms.seed,
+                    NORMAL,
+                    Some(id),
+                    What::Tx {
+                        from,
+                        call: Box::new(call),
+                    },
+                );
                 (None, Ok(vec![fact]))
             }
             Call::Seed { e3 } => {
@@ -1446,10 +1549,25 @@ impl World {
                 (None, outcome.map(|fact| vec![fact]))
             }
             Call::Release { e3 } => (None, self.contracts.release(e3).map(|fact| vec![fact])),
+            Call::Registry { fact, .. } => (None, Ok(vec![fact])),
         };
         let (accepted, reason, facts) = match outcome {
             Ok(facts) => (true, None, facts),
             Err(reason) => (false, Some(reason), Vec::new()),
+        };
+        let logged: Vec<String> = facts
+            .iter()
+            .map(|fact| view::fact_phrase(fact, &self.names))
+            .collect();
+        let summary = match (reason, logged.is_empty()) {
+            (Some(reason), _) => format!("{title} landed, and the contracts refused it: {reason}."),
+            (None, true) => {
+                format!("{title} landed. The contracts took it, and logged nothing the nodes read.")
+            }
+            (None, false) => format!(
+                "{title} landed. The contracts logged {}.",
+                view::list(&logged)
+            ),
         };
         let mut views = Vec::new();
         for fact in facts {
@@ -1464,11 +1582,12 @@ impl World {
             id,
             at: now,
             lane: 0,
-            e3: Some(e3_number(&e3)),
+            e3: e3.as_ref().map(e3_number),
             cause: item.cause,
             item: Some(item.id),
             sent: Some(item.sent),
             setup: false,
+            summary,
             body: Body::Tx(TxView {
                 from: self.party_name(from),
                 from_lane,
@@ -1488,7 +1607,7 @@ impl World {
         match fact {
             ChainFact::KeyPublished { e3, .. } => {
                 let request = &self.contracts.requests[e3];
-                let (params, compute) = (request.params, request.compute);
+                let (params, compute) = (request.params, request.compute());
                 let public_key = request.key.as_ref().expect("published").blob;
                 let Some(compute) = compute else {
                     return;
@@ -1501,14 +1620,25 @@ impl World {
                     self.now + compute,
                     NORMAL,
                     Some(cause),
-                    What::Tx { from, call },
+                    What::Tx {
+                        from,
+                        call: Box::new(call),
+                    },
                 );
             }
             ChainFact::FailureSettled { e3 } => {
                 let call = Call::Release { e3: *e3 };
                 let from = Party::Governance;
                 let at = self.now + RELEASE_DELAY;
-                self.send(at, NORMAL, Some(cause), What::Tx { from, call });
+                self.send(
+                    at,
+                    NORMAL,
+                    Some(cause),
+                    What::Tx {
+                        from,
+                        call: Box::new(call),
+                    },
+                );
             }
             _ => {}
         }
@@ -1533,6 +1663,7 @@ impl World {
             fact,
         };
         let (name, detail, link) = view::fact(&event.fact, &self.names);
+        let phrase = view::fact_phrase(&event.fact, &self.names);
         let items = (0..self.operators.len())
             .map(|to| {
                 let visible = block + self.operators[to].lag;
@@ -1543,6 +1674,7 @@ impl World {
         FactView {
             name,
             detail,
+            phrase,
             link,
             items,
         }
@@ -1577,6 +1709,30 @@ impl World {
     pub fn key_publisher(&self, e3: u64) -> Option<u64> {
         let request = self.contracts.requests.get(&e3_protocol::testing::e3(e3))?;
         self.names.number(&request.key.as_ref()?.by)
+    }
+
+    pub fn roster(&self, e3: u64) -> Vec<u64> {
+        let Some(request) = self.contracts.requests.get(&e3_protocol::testing::e3(e3)) else {
+            return Vec::new();
+        };
+        let roster = request.key.iter().flat_map(|key| &key.roster);
+        roster.filter_map(|a| self.names.number(a)).collect()
+    }
+
+    pub fn tickets(&self, e3: u64) -> Vec<u64> {
+        let Some(request) = self.contracts.requests.get(&e3_protocol::testing::e3(e3)) else {
+            return Vec::new();
+        };
+        let tickets = request.tickets.keys();
+        tickets.filter_map(|a| self.names.number(a)).collect()
+    }
+
+    /// When the E3 reached `stage` on chain.
+    pub fn reached(&self, e3: u64, stage: &str) -> Option<UnixSecs> {
+        let stage = parse_stage(stage)?;
+        let request = self.contracts.requests.get(&e3_protocol::testing::e3(e3))?;
+        let reached = request.stages.iter().find(|(at, _)| *at == stage);
+        reached.map(|(_, time)| *time)
     }
 
     pub fn expelled(&self, e3: u64) -> Vec<u64> {

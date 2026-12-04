@@ -11,7 +11,10 @@
 //! here, so the server answers only requests addressed to its own host and port, and takes
 //! commands only as JSON from its own origin.
 
-use crate::world::{Network, Ran, Setup, Size, Until, World, MAX_RUN};
+use crate::{
+    settings::{Network, Setup, Terms, Timing},
+    world::{Ran, Until, World, MAX_RUN},
+};
 use e3_protocol::UnixSecs;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -22,10 +25,20 @@ use std::{
     time::Duration,
 };
 
-const INDEX: &str = include_str!("../web/index.html");
-const SCRIPT: &str = include_str!("../web/app.js");
-const STYLE: &str = include_str!("../web/app.css");
-const THEME: &str = include_str!("../web/theme.js");
+const HTML: &str = "text/html; charset=utf-8";
+const JS: &str = "text/javascript; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
+
+/// The page's files: their name under `web/`, their type, and the copy built in.
+const PAGE: &[(&str, &str, &str)] = &[
+    ("index.html", HTML, include_str!("../web/index.html")),
+    ("app.css", CSS, include_str!("../web/app.css")),
+    ("theme.js", JS, include_str!("../web/theme.js")),
+    ("app.js", JS, include_str!("../web/app.js")),
+    ("inspector.js", JS, include_str!("../web/inspector.js")),
+    ("settings.js", JS, include_str!("../web/settings.js")),
+    ("tour.js", JS, include_str!("../web/tour.js")),
+];
 const FONT: &[u8] = include_bytes!("../../docs/explorer/fonts/openmono-regular-latin.woff2");
 const FONT_BOLD: &[u8] = include_bytes!("../../docs/explorer/fonts/openmono-bold-latin.woff2");
 const WORDMARK: &[u8] = include_bytes!("../../docs/explorer/fonts/opencode-wordmark.woff2");
@@ -220,14 +233,14 @@ fn route(shared: &Shared, request: &Request) -> Response {
         return Response::error(403, "this server answers only at its loopback address");
     }
     match (request.method.as_str(), request.path.as_str()) {
-        ("GET", "/") => Response::page("text/html; charset=utf-8", asset("index.html", INDEX)),
-        ("GET", "/app.js") => {
-            Response::page("text/javascript; charset=utf-8", asset("app.js", SCRIPT))
+        ("GET", "/") => page("index.html"),
+        ("GET", path)
+            if PAGE
+                .iter()
+                .any(|(name, _, _)| path.strip_prefix('/') == Some(name)) =>
+        {
+            page(&path[1..])
         }
-        ("GET", "/theme.js") => {
-            Response::page("text/javascript; charset=utf-8", asset("theme.js", THEME))
-        }
-        ("GET", "/app.css") => Response::page("text/css; charset=utf-8", asset("app.css", STYLE)),
         ("GET", "/fonts/openmono-regular-latin.woff2") => Response::page("font/woff2", FONT),
         ("GET", "/fonts/openmono-bold-latin.woff2") => Response::page("font/woff2", FONT_BOLD),
         ("GET", "/fonts/opencode-wordmark.woff2") => Response::page("font/woff2", WORDMARK),
@@ -256,6 +269,15 @@ fn route(shared: &Shared, request: &Request) -> Response {
         (_, "/api/command") => Response::error(405, "send commands with POST"),
         _ => Response::error(404, "not found"),
     }
+}
+
+/// One of the page's files.
+fn page(name: &str) -> Response {
+    let (_, content_type, built) = PAGE
+        .iter()
+        .find(|(file, _, _)| *file == name)
+        .expect("a file of the page");
+    Response::page(content_type, asset(name, built))
 }
 
 /// A page file. A debug build reads it from the checkout at each request, so an edit shows on the
@@ -330,10 +352,9 @@ enum Command {
     Run {
         until: Until,
     },
-    /// A new E3, which the requester computes on `compute` seconds after its key, or never.
+    /// A new E3 on `terms`.
     Request {
-        size: Size,
-        compute: Option<UnixSecs>,
+        terms: Terms,
     },
     Crash {
         operator: u64,
@@ -356,8 +377,24 @@ enum Command {
         operator: u64,
         secs: UnixSecs,
     },
+    /// The operator takes no new E3, or takes them again.
+    Drain {
+        operator: u64,
+        on: bool,
+    },
+    /// The bonding registry changes the operator's ticket balance or activity.
+    Registry {
+        operator: u64,
+        #[serde(default)]
+        tickets: Option<u64>,
+        #[serde(default)]
+        active: Option<bool>,
+    },
     Network {
         network: Network,
+    },
+    Timing {
+        timing: Timing,
     },
     /// Drop, delay, duplicate, expedite or fail one item in flight.
     Act {
@@ -373,6 +410,8 @@ struct Reply<S> {
     ok: bool,
     error: Option<String>,
     ran: Option<Ran>,
+    /// The E3 a request asked for: on chain once its call lands.
+    requested: Option<u64>,
     state: Option<S>,
 }
 
@@ -382,6 +421,7 @@ impl Reply<()> {
             ok: false,
             error: Some(error),
             ran: None,
+            requested: None,
             state: None,
         }
     }
@@ -408,6 +448,7 @@ fn command(shared: &Shared, request: &Request) -> Response {
     };
     let mut world = shared.world.lock().expect("the world lock");
     let mut since = since(&world, Some(envelope.run), Some(envelope.since));
+    let mut requested = None;
     let outcome: Result<Option<Ran>, String> = match envelope.command {
         Command::Reset { setup } => setup.check().map(|()| {
             let run = world.run_id() + 1;
@@ -420,17 +461,24 @@ fn command(shared: &Shared, request: &Request) -> Response {
             world.run(&Until::Steps { count }).map(Some)
         }
         Command::Run { until } => world.run(&until).map(Some),
-        Command::Request { size, compute } => {
-            world.request(size, compute);
-            Ok(None)
-        }
+        Command::Request { terms } => world.request(terms).map(|e3| {
+            requested = Some(e3);
+            None
+        }),
         Command::Crash { operator } => world.crash(operator).map(|()| None),
         Command::Down { operator } => world.set_online(operator, false).map(|()| None),
         Command::Up { operator } => world.set_online(operator, true).map(|()| None),
         Command::Stall { operator, on } => world.set_stalled(operator, on).map(|()| None),
         Command::Cheat { operator, on } => world.set_faulty(operator, on).map(|()| None),
         Command::Lag { operator, secs } => world.set_lag(operator, secs).map(|()| None),
+        Command::Drain { operator, on } => world.set_draining(operator, on).map(|()| None),
+        Command::Registry {
+            operator,
+            tickets,
+            active,
+        } => world.set_registry(operator, tickets, active).map(|()| None),
         Command::Network { network } => world.set_network(network).map(|()| None),
+        Command::Timing { timing } => world.set_timing(timing).map(|()| None),
         Command::Act { item, action, secs } => world.act(item, &action, secs).map(|()| None),
     };
     let (ok, error, ran) = match outcome {
@@ -444,6 +492,7 @@ fn command(shared: &Shared, request: &Request) -> Response {
             ok,
             error,
             ran,
+            requested,
             state: Some(world.state(since)),
         },
     )
@@ -526,6 +575,23 @@ mod tests {
         assert_eq!(reply["ran"]["steps"], 3);
         let events = reply["state"]["events"].as_array().expect("events");
         assert!(events.iter().any(|event| event["type"] == "tx"));
+    }
+
+    #[test]
+    fn a_request_names_the_e3_it_asked_for() {
+        let shared = shared();
+        let origin = ("Origin", "http://127.0.0.1:4747");
+        let body = r#"{"since":0,"run":1,"command":{"op":"request","terms":{"size":"minimum",
+            "compute":300,"seed":4,"tickets":99,"dkg":10000,"compute_window":3600,
+            "decryption_window":3600}}}"#;
+        let response = route(
+            &shared,
+            &request("POST", "/api/command", &[HOST, JSON, origin], body),
+        );
+        assert_eq!(response.status, 200);
+        let reply: serde_json::Value = serde_json::from_slice(&response.body).expect("JSON");
+        // The world requests E3 1 as it starts: this one is the second.
+        assert_eq!(reply["requested"], 2);
     }
 
     #[test]

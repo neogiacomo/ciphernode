@@ -9,6 +9,7 @@
 //! slashing manager expels a member that H members vote against. Like the simulator's model, it
 //! does not validate Solidity, proofs or signatures.
 
+use crate::settings::Terms;
 use alloy_primitives::{Address, U256};
 use e3_committee::CiphernodesCommitteeSize;
 use e3_protocol::{
@@ -23,14 +24,6 @@ use e3_protocol::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Tickets count until this long after the request, as in the simulator's requests.
-pub const TICKET_WINDOW: UnixSecs = 99;
-/// The randomness provider fulfills this long after the request.
-pub const SEED_DELAY: UnixSecs = 4;
-/// How long the requester has, from the key's publication, to publish the ciphertext.
-pub const COMPUTE_WINDOW: UnixSecs = 3_600;
-/// How long the committee has, from the ciphertext's publication, to publish the plaintext.
-pub const DECRYPTION_WINDOW: UnixSecs = 3_600;
 /// Governance releases a settled failure's slashing dependencies this long after the settlement.
 pub const RELEASE_DELAY: UnixSecs = 60;
 
@@ -58,8 +51,8 @@ pub struct Request {
     pub settled: bool,
     pub released: bool,
     pub expelled: BTreeSet<Address>,
-    /// How long the requester computes after the key's publication; never when `None`.
-    pub compute: Option<UnixSecs>,
+    /// What the request fixed for its windows and its computation.
+    pub terms: Terms,
 }
 
 #[derive(Clone, Debug)]
@@ -73,6 +66,11 @@ pub struct Published {
 impl Request {
     pub fn size(&self) -> CiphernodesCommitteeSize {
         self.params.committee_size
+    }
+
+    /// How long the requester computes after the key's publication, if it ever publishes.
+    pub fn compute(&self) -> Option<UnixSecs> {
+        self.terms.compute
     }
 
     fn reach(&mut self, stage: Stage, now: UnixSecs) {
@@ -94,18 +92,13 @@ pub struct Contracts {
 pub type Refusal = &'static str;
 
 impl Contracts {
-    /// The requester's `request` call: the E3 and the window its tickets have.
-    pub fn request(
-        &mut self,
-        e3: E3Id,
-        size: CiphernodesCommitteeSize,
-        compute: Option<UnixSecs>,
-        now: UnixSecs,
-    ) -> ChainFact {
-        let committee_deadline = now + TICKET_WINDOW;
-        let params = params(size);
+    /// The requester's `request` call: the E3, on `terms`.
+    pub fn request(&mut self, e3: E3Id, terms: Terms, now: UnixSecs) -> ChainFact {
+        let committee_deadline = now + terms.tickets;
+        let params = params(terms.size.committee());
         let request = CommitteeRequest {
             time: now,
+            dkg_window: terms.dkg,
             ..REQUEST
         };
         self.requests.insert(
@@ -128,7 +121,7 @@ impl Contracts {
                 settled: false,
                 released: false,
                 expelled: BTreeSet::new(),
-                compute,
+                terms,
             },
         );
         ChainFact::E3Requested {
@@ -172,7 +165,7 @@ impl Contracts {
         if request.stage != Stage::KeyPublished {
             return Err("no key to compute under");
         }
-        let deadline = now + DECRYPTION_WINDOW;
+        let deadline = now + request.terms.decryption_window;
         request.reach(Stage::CiphertextReady, now);
         request.timeout = (deadline, FailureReason::DecryptionTimeout);
         Ok(ChainFact::CiphertextReady {
@@ -243,7 +236,7 @@ impl Contracts {
                 }
                 let mut members: Vec<Address> = ranked[..n].iter().map(|(_, a)| *a).collect();
                 members.sort();
-                let window = REQUEST.dkg_window;
+                let window = request.terms.dkg;
                 // The DKG deadline is the committee deadline plus the request's DKG window.
                 let dkg = DkgTiming {
                     deadline: request.committee_deadline + window,
@@ -277,7 +270,7 @@ impl Contracts {
                     })
                     .collect();
                 let roster: Vec<Address> = anchors.keys().copied().collect();
-                let compute_deadline = now + COMPUTE_WINDOW;
+                let compute_deadline = now + request.terms.compute_window;
                 request.key = Some(Published {
                     by: sender,
                     roster: roster.clone(),

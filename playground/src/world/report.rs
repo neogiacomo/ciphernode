@@ -7,14 +7,15 @@
 //! What the browser sees of the world: one event for each row it draws, the state of each lane
 //! and of the chain, and what is in flight.
 
-use super::{
-    input_e3, key_name, Call, Flight, Item, Network, Operator, Party, Setup, Slot, What, World,
+use super::{input_e3, key_name, Call, Flight, Item, Operator, Party, Slot, What, World};
+use crate::{
+    settings::{Network, Setup, Terms, Timing},
+    view::{self, e3_number, Label, Link},
 };
-use crate::view::{self, e3_number, Label, Link};
 use alloy_primitives::Address;
 use e3_engine::{EffectKey, Store};
 use e3_protocol::{
-    node::{Effect, Node},
+    node::{Effect, Node, Transaction},
     E3Id, Machine, UnixSecs,
 };
 use serde::Serialize;
@@ -34,6 +35,8 @@ pub struct Event {
     pub sent: Option<UnixSecs>,
     /// Part of the registry's setup at time 0.
     pub setup: bool,
+    /// What happened, in a few plain sentences.
+    pub summary: String,
     #[serde(flatten)]
     pub body: Body,
 }
@@ -133,6 +136,8 @@ pub struct TxView {
 pub struct FactView {
     pub name: String,
     pub detail: String,
+    /// What the fact says, as the object of "logged".
+    pub phrase: String,
     pub link: Option<Link>,
     /// The reads it sent, one per operator.
     pub items: Vec<u64>,
@@ -180,6 +185,8 @@ pub struct OperatorView {
     pub recovering: bool,
     pub stalled: bool,
     pub faulty: bool,
+    /// The node takes no new E3.
+    pub draining: bool,
     pub lag: UnixSecs,
     pub steps: usize,
     pub snapshot: Option<u64>,
@@ -221,7 +228,8 @@ pub struct RequestView {
     pub failed: Option<String>,
     pub settled: bool,
     pub released: bool,
-    pub compute: Option<UnixSecs>,
+    /// What the request fixed for its windows and its computation.
+    pub terms: Terms,
     /// Operators that still hold the E3.
     pub holders: Vec<u64>,
 }
@@ -234,6 +242,7 @@ pub struct State<'a> {
     pub cursor: u64,
     pub setup: &'a Setup,
     pub network: Network,
+    pub timing: Timing,
     pub operators: Vec<OperatorView>,
     pub chain: Vec<RequestView>,
     pub flights: Vec<FlightView>,
@@ -258,7 +267,8 @@ impl World {
             next: self.next_due(),
             cursor: self.events.len() as u64,
             setup: &self.setup,
-            network: self.network,
+            network: self.network.clone(),
+            timing: self.timing,
             operators: self
                 .operators
                 .iter()
@@ -334,6 +344,7 @@ impl World {
             recovering: op.recovering.is_some(),
             stalled: op.stalled,
             faulty: op.faulty,
+            draining: node.is_some_and(Node::draining),
             lag: op.lag,
             steps: op.journal.len(),
             snapshot: stored.snapshot.as_ref().map(|(seq, _)| *seq),
@@ -428,7 +439,7 @@ impl World {
                     failed: request.failed.map(|reason| format!("{reason:?}")),
                     settled: request.settled,
                     released: request.released,
-                    compute: request.compute,
+                    terms: request.terms,
                     holders: self.holders(&request.e3),
                 }
             })
@@ -465,6 +476,7 @@ impl World {
                     }
                     Flight::Ciphertext => ("ciphertext", None, vec!["expedite", "delay"]),
                     Flight::Eligibility => ("eligibility", Some(0), vec!["expedite", "delay"]),
+                    Flight::Setting => ("setting", Some(lane), vec![]),
                 };
                 (
                     lane,
@@ -506,7 +518,7 @@ impl World {
                     "tx",
                     name,
                     format!("from {}: {detail}", self.party_name(*from)),
-                    Some(call.e3()),
+                    call.e3(),
                     vec!["expedite", "delay", "drop"],
                 )
             }
@@ -532,6 +544,114 @@ impl World {
             Party::Requester => "requester".into(),
             Party::Randomness => "randomness".into(),
             Party::Governance => "governance".into(),
+            Party::Registry => "bonding registry".into(),
+        }
+    }
+
+    /// A call as the subject of "landed": "op 4's finalizeCommittee call".
+    pub(super) fn call_title(&self, from: Party, call: &Call) -> String {
+        match call {
+            Call::Operator(submission) => {
+                let what = match &submission.transaction {
+                    Transaction::SubmitTicket { .. } => "ticket".to_owned(),
+                    Transaction::FinalizeCommittee => "finalizeCommittee call".into(),
+                    Transaction::PublishCommittee(_) => "publishCommittee call".into(),
+                    Transaction::PublishPlaintext(_) => "publishPlaintextOutput call".into(),
+                    Transaction::MarkFailed => "markE3Failed call".into(),
+                    Transaction::SettleFailure => "processE3Failure call".into(),
+                    Transaction::ProposeSlash { accused, .. } => {
+                        format!("proposeSlash against {}", self.names.name(accused))
+                    }
+                };
+                format!("{}'s {what}", self.party_name(from))
+            }
+            Call::Request { e3, .. } => format!("The request for E3 {}", e3_number(e3)),
+            Call::Seed { e3 } => format!("The randomness for E3 {}", e3_number(e3)),
+            Call::Ciphertext { e3, .. } => {
+                format!("The requester's ciphertext for E3 {}", e3_number(e3))
+            }
+            Call::Release { e3 } => format!("Governance's release of E3 {}", e3_number(e3)),
+            Call::Registry { operator, .. } => {
+                format!("The bonding registry's update of op {operator}")
+            }
+        }
+    }
+
+    /// What an event says in plain words, for the events whose maker did not write it.
+    pub(super) fn summarize(&self, event: &Event) -> String {
+        let who = match event.lane {
+            0 => "The chain".to_owned(),
+            lane => format!("op {lane}"),
+        };
+        let plural = |count: usize, one: &str, many: &str| match count {
+            1 => format!("1 {one}"),
+            count => format!("{count} {many}"),
+        };
+        match &event.body {
+            Body::Step(_) => String::new(),
+            Body::Refused { input, verdict } => {
+                let from = input.from.map(|n| format!("op {n}'s ")).unwrap_or_default();
+                match verdict.as_str() {
+                    "Full" => format!(
+                        "{who} had no room to hold {from}{}. Nothing is journaled; a re-send \
+                         brings it again.",
+                        input.name
+                    ),
+                    _ => format!(
+                        "{who} dropped {from}{} at admission: it has no use for it, so nothing \
+                         is journaled.",
+                        input.name
+                    ),
+                }
+            }
+            Body::Lost { input, reason } => {
+                let from = input
+                    .from
+                    .map(|n| format!(" from op {n}"))
+                    .unwrap_or_default();
+                format!("{who} never got the {}{from}: {reason}.", input.name)
+            }
+            Body::Tx(tx) => format!(
+                "The registry lists {}. Every node reads these {} facts at time 0.",
+                tx.detail,
+                tx.facts.len()
+            ),
+            Body::Restart(restart) => {
+                let from = match restart.snapshot {
+                    Some(seq) => format!("the snapshot taken after step {seq}"),
+                    None => "its first state".into(),
+                };
+                let start = match restart.why {
+                    "crash" => format!("{who} crashed and started again"),
+                    _ => format!("{who} came back up"),
+                };
+                format!(
+                    "{start}. The engine rebuilt its state from {from} and {} replayed, and \
+                     holds {} until the chain reader catches up.",
+                    plural(restart.replayed, "journal entry", "journal entries"),
+                    plural(
+                        restart.pending.len(),
+                        "recovered effect",
+                        "recovered effects"
+                    ),
+                )
+            }
+            Body::CaughtUp { owed, over } => {
+                let mut text = format!(
+                    "{who}'s chain reader caught up. The node runs again the {} it still owes",
+                    plural(owed.len(), "recovered effect", "recovered effects")
+                );
+                if !over.is_empty() {
+                    let ended = plural(over.len(), "effect", "effects");
+                    text.push_str(&format!(", and ends the {ended} it no longer owes"));
+                }
+                text + "."
+            }
+            Body::Offline { abandoned } => format!(
+                "{who} went down. Its store stays; {} in flight died with the process.",
+                plural(abandoned.len(), "result", "results")
+            ),
+            Body::Note { text } => text.clone(),
         }
     }
 
@@ -541,9 +661,9 @@ impl World {
                 let (name, detail, _) = view::transaction(&submission.transaction, &self.names);
                 (name, detail)
             }
-            Call::Request { e3, size, .. } => (
+            Call::Request { e3, terms } => (
                 "RequestE3".into(),
-                format!("E3 {} with a {size:?} committee", e3_number(e3)),
+                format!("E3 {} with a {:?} committee", e3_number(e3), terms.size),
             ),
             Call::Seed { e3 } => (
                 "FulfillRandomness".into(),
@@ -557,6 +677,10 @@ impl World {
                 "ReleaseDependencies".into(),
                 format!("close E3 {} in the slashing manager", e3_number(e3)),
             ),
+            Call::Registry { fact, .. } => {
+                let (_, detail, _) = view::fact(fact, &self.names);
+                ("UpdateRegistry".into(), detail)
+            }
         }
     }
 }

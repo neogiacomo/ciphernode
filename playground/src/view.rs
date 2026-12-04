@@ -9,7 +9,7 @@
 
 use alloy_primitives::Address;
 use e3_protocol::{
-    accusation::{AccusationMessage, AccusationWork, AccusationWorkResult},
+    accusation::{AccusationMessage, AccusationWork, AccusationWorkResult, Verdict},
     decryption::{DecryptionWork, DecryptionWorkResult},
     dkg::{DkgMessage, DkgWork, DkgWorkResult},
     node::{
@@ -345,19 +345,17 @@ fn purpose(purpose: &Purpose) -> String {
 }
 
 /// A check's verdict in a few words.
-fn verdict(printed: &str) -> String {
-    match variant(&format_args!("{printed}")).as_str() {
-        "Fails" => match field_variant(printed, "proof_type") {
-            Some(proof) => format!("{proof} fails"),
-            None => "a proof fails".into(),
-        },
-        other => other.to_lowercase(),
+fn verdict(verdict: &Verdict) -> String {
+    match verdict {
+        Verdict::Valid => "valid".into(),
+        Verdict::Invalid => "invalid".into(),
+        Verdict::Fails(fault) => format!("its {:?} proof fails", fault.proof_type),
     }
 }
 
 fn job_result(result: &WorkResult, names: &Names) -> (String, String, Option<Link>) {
-    let checked = |who: &Address, what: &str, verdict_debug: String| {
-        format!("{}'s {what}: {}", names.name(who), verdict(&verdict_debug))
+    let checked = |who: &Address, what: &str, found: &Verdict| {
+        format!("{}'s {what}: {}", names.name(who), verdict(found))
     };
     match result {
         WorkResult::Dkg(result) => {
@@ -367,26 +365,24 @@ fn job_result(result: &WorkResult, names: &Names) -> (String, String, Option<Lin
                     ("made this node's key and C0".into(), DKG_KEY)
                 }
                 DkgWorkResult::EncryptionKeyChecked { sender, verdict } => {
-                    (checked(sender, "key", format!("{verdict:?}")), DKG_KEY)
+                    (checked(sender, "key", verdict), DKG_KEY)
                 }
                 DkgWorkResult::SharesMade(_) => ("dealt shares with C1–C3".into(), DKG_SHARES),
-                DkgWorkResult::SharesChecked { dealer, verdict } => (
-                    checked(dealer, "shares", format!("{verdict:?}")),
-                    DKG_SHARES,
-                ),
+                DkgWorkResult::SharesChecked { dealer, verdict } => {
+                    (checked(dealer, "shares", verdict), DKG_SHARES)
+                }
                 DkgWorkResult::DecryptionKeyMade(_) => (
                     "summed the roster's shares, with C4".into(),
                     DKG_DECRYPTION_KEY,
                 ),
                 DkgWorkResult::DecryptionKeyChecked { member, verdict } => (
-                    checked(member, "decryption key", format!("{verdict:?}")),
+                    checked(member, "decryption key", verdict),
                     DKG_DECRYPTION_KEY,
                 ),
                 DkgWorkResult::ProofsFolded(_) => ("folded this node's C0–C4".into(), DKG_FOLD),
-                DkgWorkResult::KeyshareChecked { member, verdict } => (
-                    checked(member, "keyshare", format!("{verdict:?}")),
-                    DKG_KEYSHARE,
-                ),
+                DkgWorkResult::KeyshareChecked { member, verdict } => {
+                    (checked(member, "keyshare", verdict), DKG_KEYSHARE)
+                }
                 DkgWorkResult::RosterFolded { slot, .. } => {
                     (format!("folded roster slot {slot}"), DKG_COMMITTEE_KEY)
                 }
@@ -405,7 +401,7 @@ fn job_result(result: &WorkResult, names: &Names) -> (String, String, Option<Lin
                     DECRYPTION_SHARES,
                 ),
                 DecryptionWorkResult::SharesChecked { member, verdict } => (
-                    checked(member, "decryption share", format!("{verdict:?}")),
+                    checked(member, "decryption share", verdict),
                     DECRYPTION_SHARES,
                 ),
                 DecryptionWorkResult::PlaintextMade(_) => {
@@ -687,4 +683,384 @@ pub fn phase(node: &Node, e3: &E3Id) -> Option<String> {
         e3_protocol::node::Stage::Failed => format!("failed · {summary}"),
         _ => summary,
     })
+}
+
+/// "a", "a and b", "a, b and c".
+pub fn list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// Phrases of a sentence, where those that differ only in whom they name read as one: "started
+/// checking the keys of op 1 and op 3".
+#[derive(Default)]
+struct Phrases(Vec<Phrase>);
+
+enum Phrase {
+    Fixed(String),
+    /// `one` and `many` hold `{}` where the names go.
+    Named {
+        one: String,
+        many: String,
+        names: Vec<String>,
+    },
+}
+
+impl Phrases {
+    fn fixed(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        let seen = self
+            .0
+            .iter()
+            .any(|phrase| matches!(phrase, Phrase::Fixed(seen) if *seen == text));
+        if !seen {
+            self.0.push(Phrase::Fixed(text));
+        }
+    }
+
+    fn named(&mut self, one: impl Into<String>, many: impl Into<String>, name: String) {
+        let one = one.into();
+        for phrase in &mut self.0 {
+            if let Phrase::Named {
+                one: seen, names, ..
+            } = phrase
+            {
+                if *seen == one {
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                    return;
+                }
+            }
+        }
+        self.0.push(Phrase::Named {
+            one,
+            many: many.into(),
+            names: vec![name],
+        });
+    }
+
+    fn texts(&self) -> Vec<String> {
+        self.0
+            .iter()
+            .map(|phrase| match phrase {
+                Phrase::Fixed(text) => text.clone(),
+                Phrase::Named { one, names, .. } if names.len() == 1 => {
+                    one.replace("{}", &names[0])
+                }
+                Phrase::Named { many, names, .. } => many.replace("{}", &list(names)),
+            })
+            .collect()
+    }
+}
+
+fn kind_words(kind: Kind) -> &'static str {
+    match kind {
+        Kind::EncryptionKey => "encryption key",
+        Kind::Shares => "shares",
+        Kind::Ready => "Ready report",
+        Kind::Roster => "roster",
+        Kind::DecryptionKey => "decryption key proofs",
+        Kind::Keyshare => "keyshare",
+        Kind::NodeFold => "proof fold",
+        Kind::DecryptionShares => "decryption share",
+        Kind::Accusation => "accusation",
+        Kind::Vote => "vote",
+    }
+}
+
+/// What a chain fact says, as the object of "read" or "logged".
+pub fn fact_phrase(fact: &ChainFact, names: &Names) -> String {
+    let named = |addresses: &[Address]| {
+        let names: Vec<String> = addresses.iter().map(|a| names.name(a)).collect();
+        list(&names)
+    };
+    match fact {
+        ChainFact::E3Requested { e3, .. } => format!("the request for E3 {}", e3_number(e3)),
+        ChainFact::SeedReady { .. } => "the committee seed".into(),
+        ChainFact::CommitteeFinalized { members, .. } => {
+            format!("the committee: {}", named(members))
+        }
+        ChainFact::KeyPublished { roster, .. } => {
+            format!("the committee key, with roster {}", named(roster))
+        }
+        ChainFact::CiphertextReady { .. } => "where the ciphertext is".into(),
+        ChainFact::StageChanged { stage, .. } => match stage {
+            e3_protocol::node::Stage::Complete => "the E3's completion".into(),
+            stage => format!("the E3's move to {stage:?}"),
+        },
+        ChainFact::FailureSettled { .. } => "the failure's settlement".into(),
+        ChainFact::DependenciesReleased { .. } => "governance's release of the E3".into(),
+        ChainFact::Failed { reason, .. } => format!("the E3's failure ({reason:?})"),
+        ChainFact::MemberExpelled { member, .. } => format!("{}'s expulsion", names.name(member)),
+        ChainFact::VoteValidity { secs } => format!("how long votes last ({secs} s)"),
+        ChainFact::RandomnessProvider { .. } => "a randomness provider".into(),
+        ChainFact::SlashingManager { .. } => "the slashing manager".into(),
+        ChainFact::OperatorActive { operator, active } => format!(
+            "that {} is {}",
+            names.name(operator),
+            if *active { "active" } else { "inactive" }
+        ),
+        ChainFact::TicketBalance { operator, balance } => {
+            format!("{}'s balance of {balance} tickets", names.name(operator))
+        }
+        ChainFact::BondOwner { operator, .. } => format!("{}'s bond owner", names.name(operator)),
+        ChainFact::EligibilityReset => "that every operator must refresh".into(),
+        ChainFact::OperatorEnabled { operator, enabled } => format!(
+            "that {} is {}",
+            names.name(operator),
+            if *enabled { "listed" } else { "unlisted" }
+        ),
+    }
+}
+
+/// What a job did, after "finished".
+fn job_phrase(result: &WorkResult, names: &Names) -> String {
+    let checked = |who: &Address, what: &str, found: &Verdict| {
+        format!("checking {}'s {what}: {}", names.name(who), verdict(found))
+    };
+    match result {
+        WorkResult::Dkg(result) => match result {
+            DkgWorkResult::EncryptionKeyMade(_) => "making its encryption key".into(),
+            DkgWorkResult::EncryptionKeyChecked { sender, verdict } => {
+                checked(sender, "key", verdict)
+            }
+            DkgWorkResult::SharesMade(_) => "dealing its shares".into(),
+            DkgWorkResult::SharesChecked { dealer, verdict } => checked(dealer, "shares", verdict),
+            DkgWorkResult::DecryptionKeyMade(_) => "summing its decryption key".into(),
+            DkgWorkResult::DecryptionKeyChecked { member, verdict } => {
+                checked(member, "decryption key", verdict)
+            }
+            DkgWorkResult::ProofsFolded(_) => "folding its proofs".into(),
+            DkgWorkResult::KeyshareChecked { member, verdict } => {
+                checked(member, "keyshare", verdict)
+            }
+            DkgWorkResult::RosterFolded { slot, .. } => format!("folding roster slot {slot}"),
+            DkgWorkResult::KeyAggregated(_) => "aggregating the committee key".into(),
+        },
+        WorkResult::Decryption(result) => match result {
+            DecryptionWorkResult::SharesMade(_) => "making its decryption share".into(),
+            DecryptionWorkResult::SharesChecked { member, verdict } => {
+                checked(member, "decryption share", verdict)
+            }
+            DecryptionWorkResult::PlaintextMade(_) => "combining the plaintext".into(),
+        },
+        WorkResult::Accusation(AccusationWorkResult::Verified {
+            proof_type, fails, ..
+        }) => format!(
+            "verifying the accused {proof_type:?} proof: it {}",
+            if *fails { "fails" } else { "holds" }
+        ),
+    }
+}
+
+/// What the node took in, after its name: "heard op 3 announce its Ready report".
+pub fn input_phrase(input: &Input, names: &Names) -> String {
+    match input {
+        Input::Chain(event) => format!("read {}", fact_phrase(&event.fact, names)),
+        Input::Announced(message) => match message.body.kind() {
+            Kind::Shares => format!(
+                "heard {} announce shares for it",
+                names.name(&message.sender)
+            ),
+            kind => format!(
+                "heard {} announce its {}",
+                names.name(&message.sender),
+                kind_words(kind)
+            ),
+        },
+        Input::Peer(message) => format!(
+            "has {}'s {}, blobs and all",
+            names.name(&message.sender),
+            kind_words(message.body.kind())
+        ),
+        Input::FetchFailed(failed) => format!(
+            "could not fetch the blobs of {}'s {}",
+            names.name(&failed.sender),
+            kind_words(failed.kind)
+        ),
+        Input::Job(done) => format!("finished {}", job_phrase(&done.result, names)),
+        Input::Signed(_) => "got its signatures from the operator key".into(),
+        Input::Fetched(_) => "got the ciphertext's bytes".into(),
+        Input::Tick => "woke up at a deadline it had set".into(),
+        Input::Eligibility(_) => "learned which operators are eligible".into(),
+        Input::Drain(true) => "was told to take no new E3".into(),
+        Input::Drain(false) => "was told to take new E3s again".into(),
+    }
+}
+
+fn effect_phrases(effects: &[Effect], names: &Names) -> Vec<String> {
+    let mut phrases = Phrases::default();
+    for effect in effects {
+        match effect {
+            Effect::Run(job) => match &job.work {
+                Work::Dkg(work) => match work {
+                    DkgWork::MakeEncryptionKey => {
+                        phrases.fixed("started making its encryption key")
+                    }
+                    DkgWork::CheckEncryptionKey { sender, .. } => phrases.named(
+                        "started checking {}'s key",
+                        "started checking the keys of {}",
+                        names.name(sender),
+                    ),
+                    DkgWork::MakeShares { .. } => phrases.fixed("started dealing its shares"),
+                    DkgWork::CheckShares { dealer, .. } => phrases.named(
+                        "started checking {}'s shares",
+                        "started checking the shares of {}",
+                        names.name(dealer),
+                    ),
+                    DkgWork::MakeDecryptionKey { .. } => {
+                        phrases.fixed("started summing its decryption key")
+                    }
+                    DkgWork::CheckDecryptionKey { member, .. } => phrases.named(
+                        "started checking {}'s decryption key",
+                        "started checking the decryption keys of {}",
+                        names.name(member),
+                    ),
+                    DkgWork::FoldProofs { .. } => phrases.fixed("started folding its proofs"),
+                    DkgWork::CheckKeyshare { member, .. } => phrases.named(
+                        "started checking {}'s keyshare",
+                        "started checking the keyshares of {}",
+                        names.name(member),
+                    ),
+                    DkgWork::FoldRoster { slot, .. } => phrases.named(
+                        "started folding roster slot {}",
+                        "started folding roster slots {}",
+                        slot.to_string(),
+                    ),
+                    DkgWork::AggregateKey { .. } => {
+                        phrases.fixed("started aggregating the committee key")
+                    }
+                },
+                Work::Decryption(work) => match work {
+                    DecryptionWork::MakeShares { .. } => {
+                        phrases.fixed("started making its decryption share")
+                    }
+                    DecryptionWork::CheckShares { member, .. } => phrases.named(
+                        "started checking {}'s decryption share",
+                        "started checking the decryption shares of {}",
+                        names.name(member),
+                    ),
+                    DecryptionWork::AggregatePlaintext { .. } => {
+                        phrases.fixed("started combining the plaintext")
+                    }
+                },
+                Work::Accusation(AccusationWork::Verify { proof_type, .. }) => phrases.fixed(
+                    format!("started verifying the accused {proof_type:?} proof"),
+                ),
+            },
+            Effect::Sign(signing) => phrases.fixed(match signing.hashes.len() {
+                1 => "asked the operator key for a signature".to_owned(),
+                n => format!("asked the operator key for {n} signatures"),
+            }),
+            Effect::Gossip(message) => match &message.body {
+                Body::Dkg(DkgMessage::Shares(shares)) => phrases.named(
+                    "sent shares to {}",
+                    "sent shares to {}",
+                    names.name(&shares.recipient),
+                ),
+                Body::Dkg(DkgMessage::Ready(_)) => {
+                    phrases.fixed("reported the dealers it verified (Ready)")
+                }
+                Body::Dkg(DkgMessage::Roster(_)) => phrases.fixed("proposed the roster"),
+                Body::Accusation(AccusationMessage::Accuse {
+                    accused,
+                    proof_type,
+                    ..
+                }) => phrases.fixed(format!(
+                    "accused {} of a failing {proof_type:?} proof",
+                    names.name(accused)
+                )),
+                Body::Accusation(AccusationMessage::Vote(_)) => {
+                    phrases.fixed("voted on an accusation")
+                }
+                body => phrases.fixed(format!("announced its {}", kind_words(body.kind()))),
+            },
+            Effect::Submit(submission) => phrases.fixed(match &submission.transaction {
+                Transaction::SubmitTicket { .. } => "submitted its ticket".to_owned(),
+                Transaction::FinalizeCommittee => "called finalizeCommittee".into(),
+                Transaction::PublishCommittee(_) => "sent the committee key to the chain".into(),
+                Transaction::PublishPlaintext(_) => "sent the plaintext to the chain".into(),
+                Transaction::MarkFailed => "called markE3Failed".into(),
+                Transaction::SettleFailure => "called processE3Failure".into(),
+                Transaction::ProposeSlash { accused, .. } => {
+                    format!("proposed slashing {}", names.name(accused))
+                }
+            }),
+            Effect::Fetch(_) => phrases.fixed("asked the availability layer for the ciphertext"),
+            Effect::FetchBlobs(fetch) => {
+                let kind = kind_words(fetch.message.body.kind());
+                phrases.named(
+                    format!("fetched the blobs of {{}}'s {kind}"),
+                    format!("fetched the {kind} blobs of {{}}"),
+                    names.name(&fetch.message.sender),
+                )
+            }
+            Effect::ReadEligibility(_) => phrases.fixed("asked the registry who is eligible"),
+            Effect::Note(note) => phrases.fixed(match &note.event {
+                Noted::Ready {
+                    reporter,
+                    reports,
+                    committee,
+                    ..
+                } => format!(
+                    "noted {}'s Ready report ({reports} of {committee} members have reported)",
+                    names.name(reporter)
+                ),
+                Noted::RosterAccepted { proposer, dealers } => {
+                    let dealers: Vec<String> = dealers.iter().map(|d| names.name(d)).collect();
+                    format!(
+                        "accepted {}'s roster: {}",
+                        names.name(proposer),
+                        list(&dealers)
+                    )
+                }
+                Noted::ProofFailed { member, proof_type } => format!(
+                    "found {}'s {proof_type:?} proof failing",
+                    names.name(member)
+                ),
+                Noted::DkgFailed { failure, .. } => {
+                    format!("noted that its DKG failed ({failure:?})")
+                }
+            }),
+        }
+    }
+    phrases.texts()
+}
+
+/// One operator's step in a few sentences: what it took in, and what that made it do.
+pub fn step_story(
+    lane: u64,
+    input: &Input,
+    admission: Option<&str>,
+    deadlines: &[Effect],
+    effects: &[Effect],
+    names: &Names,
+) -> String {
+    let mut story = format!("op {lane} {}.", input_phrase(input, names));
+    let held = admission == Some("Hold");
+    if held {
+        story.push_str(" It holds the message until the chain fact that lets it judge it.");
+    }
+    let passed = effect_phrases(deadlines, names);
+    if !passed.is_empty() {
+        story.push_str(&format!(
+            " A deadline had passed, so first it {}.",
+            list(&passed)
+        ));
+    }
+    let asked = effect_phrases(effects, names);
+    if !asked.is_empty() {
+        let lead = if passed.is_empty() { "It" } else { "Then it" };
+        story.push_str(&format!(" {lead} {}.", list(&asked)));
+    } else if passed.is_empty() && !held {
+        story.push_str(match input {
+            Input::Tick => " Nothing was due any more.",
+            _ => " Nothing follows from it yet.",
+        });
+    }
+    story
 }

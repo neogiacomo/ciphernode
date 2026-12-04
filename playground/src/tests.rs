@@ -7,7 +7,10 @@
 //! What the playground's world does: the same committee as the book's Appendix E, and the faults
 //! the page offers, each still ending the E3 everywhere.
 
-use crate::world::{Body, Network, Setup, Size, Until, World};
+use crate::{
+    settings::{Link, Network, Setup, Size, Span, Terms, Timing},
+    world::{Body, Until, World},
+};
 use e3_protocol::{node::Stage, testing::e3};
 
 fn world(setup: Setup) -> World {
@@ -176,7 +179,10 @@ fn a_stalled_key_publisher_hands_over_to_the_next_member() {
 #[test]
 fn a_silent_requester_fails_the_e3_which_is_settled_and_let_go() {
     let mut world = world(Setup {
-        compute: None,
+        terms: Terms {
+            compute: None,
+            ..Terms::default()
+        },
         ..Setup::default()
     });
     ended(&mut world);
@@ -214,13 +220,17 @@ fn too_few_operators_fail_the_committee() {
 fn a_micro_committee_decrypts_under_loss_duplicates_and_delays() {
     let mut world = world(Setup {
         operators: 10,
-        size: Size::Micro,
+        terms: Terms {
+            size: Size::Micro,
+            ..Terms::default()
+        },
         ..Setup::default()
     });
     let network = Network {
-        delay: 5,
+        latency: Span { min: 1, max: 5 },
         drop: 0.1,
         duplicate: 0.2,
+        links: Vec::new(),
     };
     world.set_network(network).expect("a valid network");
     ended(&mut world);
@@ -231,7 +241,11 @@ fn a_micro_committee_decrypts_under_loss_duplicates_and_delays() {
 fn two_e3s_run_side_by_side() {
     let mut world = world(Setup::default());
     until(&mut world, Until::Time { at: 50 });
-    world.request(Size::Minimum, Some(100));
+    let terms = Terms {
+        compute: Some(100),
+        ..Terms::default()
+    };
+    world.request(terms).expect("valid terms");
     until(&mut world, Until::Ended { e3: 1 });
     until(&mut world, Until::Ended { e3: 2 });
     assert_eq!(world.stage(2), Some(Stage::Complete));
@@ -250,4 +264,130 @@ fn every_state_and_step_serializes() {
             serde_json::to_string(&inspection).expect("an inspection serializes");
         }
     }
+}
+
+#[test]
+fn a_member_cut_off_from_the_others_is_left_out_of_the_roster() {
+    let mut world = world(Setup::default());
+    stage(&mut world, "CommitteeFinalized");
+    let cut = party(&world, 2);
+    let network = Network {
+        links: vec![Link {
+            operator: cut,
+            cut: true,
+            ..Link::default()
+        }],
+        ..Network::default()
+    };
+    world.set_network(network).expect("a valid network");
+    stage(&mut world, "KeyPublished");
+    let roster = world.roster(1);
+    assert_eq!(roster.len(), 2);
+    assert!(!roster.contains(&cut));
+    let split = world.events().iter().any(|event| {
+        matches!(&event.body, Body::Lost { reason, .. } if reason == "the network is split")
+    });
+    assert!(split);
+}
+
+#[test]
+fn slower_proofs_publish_the_key_later() {
+    let at = |timing: Timing| {
+        let mut world = world(Setup {
+            timing,
+            ..Setup::default()
+        });
+        stage(&mut world, "KeyPublished");
+        world.reached(1, "KeyPublished").expect("the key")
+    };
+    let quick = at(Timing::default());
+    let slow = at(Timing {
+        proving: Span { min: 30, max: 30 },
+        ..Timing::default()
+    });
+    assert_eq!(quick, 121);
+    assert!(slow > quick + 4 * 29, "{slow}");
+}
+
+#[test]
+fn a_dkg_window_too_short_for_the_keys_fails_the_e3() {
+    let mut world = world(Setup {
+        terms: Terms {
+            dkg: 10,
+            ..Terms::default()
+        },
+        ..Setup::default()
+    });
+    ended(&mut world);
+    assert_eq!(world.stage(1), Some(Stage::Failed));
+    assert!(world.reached(1, "KeyPublished").is_none());
+}
+
+#[test]
+fn a_draining_operator_submits_no_ticket() {
+    let mut world = world(Setup::default());
+    world.set_draining(4, true).expect("op 4 runs");
+    stage(&mut world, "CommitteeFinalized");
+    assert!(!world.tickets(1).contains(&4));
+    assert!(!world.committee(1).expect("a committee").contains(&4));
+}
+
+#[test]
+fn an_operator_without_tickets_takes_no_seat_in_later_e3s() {
+    let mut world = world(Setup::default());
+    until(&mut world, Until::Time { at: 10 });
+    world.set_registry(4, Some(0), None).expect("op 4");
+    until(&mut world, Until::Time { at: 20 });
+    world.request(Terms::default()).expect("valid terms");
+    until(
+        &mut world,
+        Until::Stage {
+            e3: 2,
+            stage: "CommitteeFinalized".into(),
+        },
+    );
+    assert!(world.committee(1).expect("a committee").contains(&4));
+    assert!(!world.tickets(2).contains(&4));
+    assert!(!world.committee(2).expect("a committee").contains(&4));
+}
+
+#[test]
+fn a_run_stops_at_the_first_step_of_a_kind() {
+    let mut world = world(Setup::default());
+    let roster = Until::Step {
+        input: "Roster".into(),
+        source: Some("announced".into()),
+    };
+    until(&mut world, roster);
+    let last = world
+        .events()
+        .iter()
+        .rev()
+        .find_map(|event| match &event.body {
+            Body::Step(step) => Some(format!("{} {}", step.input.kind, step.input.name)),
+            _ => None,
+        });
+    assert_eq!(last.as_deref(), Some("announced Roster"));
+}
+
+#[test]
+fn every_event_tells_what_happened() {
+    let mut world = world(Setup::default());
+    ended(&mut world);
+    assert!(world.events().iter().all(|event| !event.summary.is_empty()));
+    // The aggregator's step at 111, as Appendix E tells it.
+    let aggregator = world
+        .events()
+        .iter()
+        .find(|event| {
+            event.lane == 4
+                && event.at == 111
+                && matches!(&event.body, Body::Step(step) if step.input.name == "Ready")
+        })
+        .expect("op 4's Ready at 111");
+    assert!(
+        aggregator.summary.contains("proposed the roster"),
+        "{}",
+        aggregator.summary
+    );
 }

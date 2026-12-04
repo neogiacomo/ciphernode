@@ -36,6 +36,8 @@
   --sign: #1a7f37;
   --fault: #cf222e;
   --tick: #8c959f;
+  /* What dims the page around the tour's spotlight. */
+  --scrim: rgba(15, 20, 25, 0.45);
   --time-w: 66px;
   --lane-w: 170px;
   --row-h: 26px;
@@ -60,6 +62,7 @@
   --sign: #56d364;
   --fault: #ff7b72;
   --tick: #6e7681;
+  --scrim: rgba(0, 0, 0, 0.7);
 }
 ::selection {
   color: var(--paper);
@@ -295,6 +298,8 @@ input[type="number"] {
   gap: 2px;
   min-width: 250px;
   padding: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid;
   background: var(--paper);
   box-shadow: 6px 6px 0 var(--tint);
@@ -306,7 +311,8 @@ input[type="number"] {
 .menu-wide {
   min-width: 360px;
 }
-.menu-panel > button {
+/* Entries of a menu. A submit button in a menu keeps the look of a button. */
+.menu-item {
   padding: 5px 6px;
   border: 0;
   text-align: left;
@@ -314,10 +320,10 @@ input[type="number"] {
   background: none;
   cursor: pointer;
 }
-.menu-panel > button:hover {
+.menu-item:hover {
   background: var(--tint);
 }
-.menu-panel > button small {
+.menu-item small {
   display: block;
   color: var(--muted);
   font-size: 11px;
@@ -595,38 +601,38 @@ input[type="number"] {
 .row.quiet .mark {
   opacity: 0.45;
 }
-.fx {
-  margin-left: 5px;
+/* What a step asked for, after its input: labels, not buttons. */
+.tags {
+  margin-left: 6px;
+  color: var(--muted);
+}
+.tag {
+  margin-left: 4px;
   padding: 0 4px;
   font-size: 10.5px;
-  font-style: normal;
-  border: 1px solid;
-  line-height: 1.5;
+  line-height: 1.6;
+  background: color-mix(in srgb, currentColor 11%, transparent);
 }
-.fx.run {
+.tag.run {
   color: var(--job);
 }
-.fx.sign {
+.tag.sign {
   color: var(--sign);
 }
-.fx.gossip,
-.fx.fetch_blobs {
+.tag.gossip,
+.tag.fetch_blobs {
   color: var(--msg);
 }
-.fx.submit,
-.fx.fetch,
-.fx.read {
+.tag.submit,
+.tag.fetch,
+.tag.read {
   color: var(--chain);
 }
-.fx.note {
-  color: var(--muted);
-  border-style: dotted;
-}
-.fx.deadline::before {
+.tag.deadline::before {
   content: "⏱ ";
 }
-.fx.held {
-  border-style: dashed;
+.tag.held {
+  text-decoration: line-through;
 }
 
 /* Marks: one shape and color for each kind of row. */
@@ -1026,6 +1032,13 @@ input[type="number"] {
   color: var(--muted);
   font-size: 11.5px;
 }
+.fates {
+  display: grid;
+  gap: 2px;
+  margin-top: -2px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
 .goto {
   border: 0;
   padding: 0;
@@ -1258,4 +1271,446 @@ input[type="number"] {
   .chip.arrived {
     animation: none;
   }
+}
+
+/* ---- The focused E3 ---- */
+
+.focus {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* ---- The inspector, one idea at a time ---- */
+
+.step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.step-head h2 {
+  margin: 0;
+}
+.step-head .when {
+  color: var(--muted);
+  font-size: 12px;
+}
+.story {
+  margin: 12px 0 10px;
+  padding: 10px 12px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  border-left: 3px solid var(--ink);
+  background: var(--tint);
+}
+.phase-change {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  margin: 0 0 12px;
+  font-size: 12px;
+}
+.phase-change .arrow {
+  color: var(--muted);
+}
+.section {
+  border-top: 1px solid var(--line);
+}
+.section > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 0;
+  cursor: pointer;
+  list-style: none;
+}
+.section > summary::before {
+  content: "▸";
+  color: var(--muted);
+  width: 10px;
+}
+.section[open] > summary::before {
+  content: "▾";
+}
+.section > summary .eyebrow {
+  flex: 1;
+}
+.section > summary .hint {
+  color: var(--muted);
+  font-size: 11px;
+}
+.section-body {
+  display: grid;
+  gap: 6px;
+  padding: 0 0 12px 18px;
+}
+.read-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+}
+.read-more .eyebrow {
+  width: 100%;
+}
+.timeline {
+  display: grid;
+  margin: 6px 0 4px;
+}
+.milestone {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  align-items: baseline;
+  padding: 3px 0;
+  position: relative;
+}
+.milestone::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 14px;
+  bottom: -8px;
+  border-left: 1px solid var(--line);
+}
+.milestone:last-child::before {
+  display: none;
+}
+.milestone .dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 0;
+  background: var(--paper);
+  border: 1.5px solid var(--muted);
+  justify-self: center;
+}
+.milestone.done .dot {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+.milestone.failed .dot {
+  background: var(--fault);
+  border-color: var(--fault);
+}
+.milestone .at {
+  font-variant-numeric: tabular-nums;
+}
+.milestone .by,
+.milestone .took {
+  grid-column: 2 / -1;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.parties {
+  display: grid;
+  gap: 3px;
+  margin: 4px 0;
+}
+.party {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  gap: 8px;
+}
+.party .roles {
+  color: var(--muted);
+}
+
+/* In flight: one list, and actions for the item picked. */
+.action-bar {
+  position: sticky;
+  top: -14px;
+  z-index: 2;
+  display: grid;
+  gap: 6px;
+  margin: 0 -16px 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid;
+  background: var(--paper);
+}
+.action-bar .what {
+  font-size: 12px;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.actions button,
+.actions select {
+  padding: 2px 8px;
+  border: 1px solid;
+  font-size: 11.5px;
+  background: var(--paper);
+  cursor: pointer;
+}
+.actions button:hover {
+  background: var(--tint);
+}
+.actions button[aria-pressed="true"] {
+  color: var(--paper);
+  background: var(--ink);
+}
+.delay {
+  display: inline-flex;
+}
+.delay select {
+  border-left: 0;
+}
+.flight-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 0 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-size: 12px;
+  background: none;
+  cursor: pointer;
+}
+.flight-row:hover {
+  background: var(--tint);
+}
+.flight-row.selected {
+  box-shadow: inset 3px 0 0 var(--ink);
+  background: var(--tint);
+}
+.flight-row .muted {
+  font-size: 11px;
+}
+
+/* The operator's menu. */
+.popover .group-title {
+  margin-top: 4px;
+}
+.popover .field-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.popover input[type="number"] {
+  width: 70px;
+  padding: 2px 5px;
+  font-size: 12px;
+}
+.popover.wide {
+  width: 320px;
+}
+
+/* ---- Settings ---- */
+
+.drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  width: min(440px, 100vw);
+  border-left: 1px solid;
+  background: var(--paper);
+  box-shadow: -10px 0 0 var(--tint);
+}
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px 6px;
+}
+.drawer-head h2 {
+  font-size: 18px;
+}
+.drawer .tabs {
+  margin: 6px 16px 0;
+}
+.drawer-panel {
+  flex: 1;
+  overflow: auto;
+  padding: 14px 16px 40px;
+  font-size: 12.5px;
+}
+.drawer-panel h3 {
+  margin: 18px 0 6px;
+}
+.drawer-panel h3:first-child {
+  margin-top: 0;
+}
+.drawer-panel .lede {
+  margin-bottom: 10px;
+}
+.fields {
+  display: grid;
+  gap: 10px;
+}
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+}
+.field > span:first-child {
+  min-width: 0;
+}
+.field small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 11px;
+}
+.field .inputs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.field input[type="number"] {
+  width: 82px;
+}
+.field input[type="range"] {
+  width: 150px;
+}
+.field output {
+  width: 42px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.links {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.links th {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: left;
+  color: var(--muted);
+  padding: 4px 4px 4px 0;
+}
+.links td {
+  padding: 3px 4px 3px 0;
+  border-top: 1px solid var(--line);
+}
+.links input[type="number"] {
+  width: 64px;
+  padding: 2px 5px;
+}
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 2px;
+}
+.saved {
+  color: var(--sign);
+  font-size: 11px;
+}
+
+/* ---- The tour ---- */
+
+.tour {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  pointer-events: none;
+}
+.tour.covered {
+  background: var(--scrim);
+  pointer-events: auto;
+}
+.tour-spot {
+  position: fixed;
+  border: 2px solid var(--ink);
+  box-shadow:
+    0 0 0 4px var(--paper),
+    0 0 0 100vmax var(--scrim);
+  transition:
+    top 0.25s ease,
+    left 0.25s ease,
+    width 0.25s ease,
+    height 0.25s ease;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tour-spot {
+    transition: none;
+  }
+}
+.tour-card {
+  position: fixed;
+  display: grid;
+  gap: 8px;
+  width: min(380px, calc(100vw - 24px));
+  padding: 16px 18px;
+  font-size: 13px;
+  line-height: 1.55;
+  border: 1px solid;
+  background: var(--paper);
+  box-shadow: 8px 8px 0 var(--tint);
+  pointer-events: auto;
+}
+.tour-card h3 {
+  font-size: 16px;
+}
+.tour-text p {
+  margin: 0 0 6px;
+}
+.tour-text .waiting {
+  color: var(--muted);
+  font-style: italic;
+}
+.tour-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.tour-actions .link {
+  margin-left: auto;
+  font-size: 12px;
+}
+.invite {
+  position: fixed;
+  left: 20px;
+  bottom: 20px;
+  z-index: 50;
+  display: grid;
+  gap: 10px;
+  width: 300px;
+  padding: 14px 16px;
+  font-size: 13px;
+  border: 1px solid;
+  background: var(--paper);
+  box-shadow: 8px 8px 0 var(--tint);
+}
+.help-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* The chain card's request button. */
+.card-title {
+  justify-content: flex-start;
+}
+.card-action {
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid;
+  font-size: 11px;
+  line-height: 1.6;
+  background: var(--paper);
+  cursor: pointer;
+}
+.card-action:hover {
+  color: var(--paper);
+  background: var(--ink);
 }

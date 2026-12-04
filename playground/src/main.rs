@@ -9,18 +9,20 @@
 
 mod contracts;
 mod server;
+mod settings;
 mod view;
 mod world;
 
 #[cfg(test)]
 mod tests;
 
+use settings::Setup;
 use std::{
     net::TcpListener,
     process::{Command, ExitCode},
     time::{SystemTime, UNIX_EPOCH},
 };
-use world::{Setup, World};
+use world::World;
 
 const DEFAULT_PORT: u16 = 4747;
 

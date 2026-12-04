@@ -3,6 +3,9 @@
 // The playground's page. The server holds the world; this page draws it and sends commands.
 // Each column is a lane (the chain, then one per operator), time runs down, and each row is one
 // thing the world delivered. Wires join a row to the row that sent what it delivered.
+//
+// The page's scripts share one scope: this one draws the lanes and holds the state,
+// inspector.js fills the panel on the right, settings.js the settings drawer, tour.js the tour.
 
 const $ = (id) => document.getElementById(id);
 const ROW_H = 26;
@@ -31,15 +34,30 @@ const BOOK = {
   outbox: ["04-durability", "the-outbox", "4 · The outbox"],
   restart: ["04-durability", "a-restart", "4 · A restart"],
   crash: ["04-durability", "what-a-crash-costs", "4 · What a crash costs"],
+  selection: ["06-selection", "from-request-to-ticket", "6 · From request to ticket"],
+  finalize: ["06-selection", "after-the-ticket-deadline", "6 · After the ticket deadline"],
+  draining: ["06-selection", "draining", "6 · Draining"],
+  registry: ["06-selection", "the-nodes-copy-of-the-registry", "6 · The node's registry"],
   rule: ["07-messages", "one-rule-decides-what-happens-to-a-message", "7 · One rule decides"],
   admission: ["07-messages", "admission-who-may-say-what", "7 · Admission"],
   hold: ["07-messages", "the-hold-waiting-for-the-chain", "7 · The hold"],
+  fetching: ["07-messages", "fetching-the-blobs", "7 · Fetching the blobs"],
   resend: ["07-messages", "sending-again", "7 · Sending again"],
+  dkg: ["08-dkg", "the-eight-steps", "8 · The eight steps"],
+  keys: ["08-dkg", "1-encryption-key", "8.1 · Encryption key"],
+  shares: ["08-dkg", "2-shares", "8.2 · Shares"],
+  ready: ["08-dkg", "3-ready", "8.3 · Ready"],
+  roster: ["08-dkg", "4-the-roster", "8.4 · The roster"],
+  committeeKey: ["08-dkg", "8-the-committee-key", "8.8 · The committee key"],
   failover: ["08-dkg", "failover", "8 · Failover"],
+  decryption: ["09-decryption", "the-steps", "9 · The steps"],
+  plaintext: ["09-decryption", "the-plaintext", "9 · The plaintext"],
+  accusations: ["10-accusations", "from-a-fault-to-a-slash", "10 · From a fault to a slash"],
   owed: ["11-endings", "how-long-an-effect-is-owed", "11 · How long an effect is owed"],
   turns: ["11-endings", "duties-and-turns", "11 · Duties and turns"],
   leaving: ["11-endings", "leaving", "11 · Leaving"],
   stages: ["01-what-a-ciphernode-does", "the-stages-of-an-e3", "1 · The stages of an E3"],
+  chain: ["13-chain", "the-chain-adapter", "13 · The chain adapter"],
   sim: ["17-testing", "the-simulator", "17 · The simulator"],
 };
 
@@ -64,6 +82,7 @@ const store = {
   next: null,
   setup: null,
   network: null,
+  timing: null,
   operators: [],
   chain: [],
   flights: [],
@@ -75,6 +94,8 @@ const store = {
 
 const view = {
   focus: null,
+  /// An E3 requested from the page and not on chain yet.
+  awaiting: null,
   selected: null,
   tab: "step",
   rows: [],
@@ -83,7 +104,8 @@ const view = {
   height: 0,
   width: 0,
   laneW: 170,
-  lanes: 0,
+  /// The operators in lane order.
+  order: [],
   lastTime: null,
   follow: true,
   playing: false,
@@ -92,6 +114,8 @@ const view = {
   selectedFlight: null,
   panelKey: null,
   inspection: null,
+  /// The inspector's sections that are open.
+  sections: new Set(["effects"]),
 };
 
 // ---- Small helpers ------------------------------------------------------------------------
@@ -116,7 +140,8 @@ function fmt(n) {
 function seconds(n) {
   if (n < 120) return `${fmt(n)} s`;
   if (n < 7200) return `${fmt(Math.round(n / 60))} min`;
-  return `${fmt(Math.round(n / 360) / 10)} h`;
+  if (n < 172800) return `${fmt(Math.round(n / 360) / 10)} h`;
+  return `${fmt(Math.round(n / 8640) / 10)} days`;
 }
 
 function book(link) {
@@ -170,7 +195,7 @@ function send(command, options = {}) {
   return queue;
 }
 
-async function post(command, { animate = false } = {}) {
+async function post(command, { animate = false, quiet = false } = {}) {
   let reply;
   try {
     const response = await fetch("/api/command", {
@@ -185,7 +210,7 @@ async function post(command, { animate = false } = {}) {
     return null;
   }
   if (reply.state) absorb(reply.state, animate);
-  if (!reply.ok) toast(reply.error ?? "That did not work.", true);
+  if (!reply.ok && !quiet) toast(reply.error ?? "That did not work.", true);
   return reply;
 }
 
@@ -206,7 +231,9 @@ function absorb(state, animate) {
     store.consumer.clear();
     view.selected = null;
     view.focus = null;
+    view.awaiting = null;
     view.seenFlights.clear();
+    view.selectedFlight = null;
     view.inspection = null;
     view.panelKey = null;
     closePopover();
@@ -218,6 +245,7 @@ function absorb(state, animate) {
     next: state.next,
     setup: state.setup,
     network: state.network,
+    timing: state.timing,
     operators: state.operators,
     chain: state.chain,
     flights: state.flights,
@@ -230,27 +258,52 @@ function absorb(state, animate) {
     if (event.item !== null && event.item !== undefined) store.consumer.set(event.item, event.id);
     added.push(event);
   }
+  const focus = view.focus;
+  // An E3 just requested gets the focus once its request is on chain.
+  if (view.awaiting !== null && store.chain.some((r) => r.e3 === view.awaiting)) {
+    view.focus = view.awaiting;
+    view.awaiting = null;
+  }
   if (view.focus === null || !store.chain.some((r) => r.e3 === view.focus)) {
     view.focus = store.chain.length ? store.chain[store.chain.length - 1].e3 : null;
   }
+  if (view.selectedFlight !== null && !store.flights.some((f) => f.id === view.selectedFlight)) {
+    view.selectedFlight = null;
+  }
   const moved = layout();
-  if (fresh || moved) {
+  // Rows of the E3 in focus stand out, so a new focus redraws them.
+  if (fresh || moved || view.focus !== focus) {
     renderRows();
   } else {
-    appendRows(added, animate && added.length <= 8);
+    appendRows(added, animate && prefs.view.motion && added.length <= 8);
   }
   renderHeads();
   renderBand(animate);
   renderControls();
   renderPanel();
+  renderSettingsLive();
   if (view.follow && added.length) scrollToEnd();
+  document.dispatchEvent(new CustomEvent("world", { detail: { added } }));
 }
 
 // ---- Layout -------------------------------------------------------------------------------
 
+function focusRequest() {
+  return store.chain.find((request) => request.e3 === view.focus) ?? null;
+}
+
+/// The operators in lane order: the focused E3's committee in party order, then the others.
+function laneOrder() {
+  const numbers = store.operators.map((op) => op.number);
+  const request = focusRequest();
+  if (prefs.view.order !== "party" || !request || !request.committee.length) return numbers;
+  const members = request.committee.filter((n) => numbers.includes(n));
+  return [...members, ...numbers.filter((n) => !members.includes(n))];
+}
+
 function laneIndex(lane) {
   if (lane === 0) return 0;
-  const index = store.operators.findIndex((op) => op.number === lane);
+  const index = view.order.indexOf(lane);
   return index < 0 ? 0 : index + 1;
 }
 
@@ -258,17 +311,19 @@ function laneX(lane) {
   return TIME_W + (laneIndex(lane) + 0.5) * view.laneW;
 }
 
-/// Fits the lanes to the board. Whether the geometry changed.
+/// Fits the lanes to the board. Whether the geometry or the lane order changed.
 function layout() {
   const board = $("board");
-  const lanes = store.operators.length + 1;
+  const order = laneOrder();
+  const lanes = order.length + 1;
   const available = board.clientWidth - TIME_W;
   const laneW = Math.max(MIN_LANE, Math.min(MAX_LANE, Math.floor(available / lanes)));
   const width = Math.max(TIME_W + lanes * laneW, board.clientWidth);
-  const changed = laneW !== view.laneW || lanes !== view.lanes || width !== view.width;
+  const changed =
+    laneW !== view.laneW || width !== view.width || order.join() !== view.order.join();
   view.laneW = laneW;
-  view.lanes = lanes;
   view.width = width;
+  view.order = order;
   document.documentElement.style.setProperty("--lane-w", `${laneW}px`);
   return changed;
 }
@@ -292,6 +347,8 @@ function idleTick(event) {
 
 function visible(event) {
   if (event.setup) return event.type === "tx";
+  if (!prefs.view.refused && event.type === "refused") return false;
+  if (!prefs.view.ticks && idleTick(event)) return false;
   return true;
 }
 
@@ -397,7 +454,7 @@ function rowElement(event, top, newTime, fresh) {
     label.style.right = `${right + 12}px`;
     label.style.maxWidth = `${left - 20}px`;
   }
-  row.title = rowTitle(event);
+  row.title = event.summary;
   row.append(time, mark, label);
   row.addEventListener("click", () => select(event.id));
   return row;
@@ -414,12 +471,24 @@ const FX_WORDS = {
   note: "Note",
 };
 
-function chips(effects, deadline) {
-  return effects.map((effect) => {
-    const chip = el("i", `fx ${effect.kind}`, `${FX_WORDS[effect.kind] ?? effect.kind} ${effect.name}`);
-    if (deadline) chip.classList.add("deadline");
-    if (effect.status === "held") chip.classList.add("held");
-    return chip;
+/// What a step asked for, one label for each kind: two `Run CheckShares` read `×2`. Notes are
+/// left to the inspector.
+function tags(event) {
+  const groups = new Map();
+  const add = (effect, deadline) => {
+    if (effect.kind === "note") return;
+    const key = `${deadline}:${effect.kind}:${effect.name}`;
+    const group = groups.get(key) ?? { effect, deadline, count: 0, held: false };
+    group.count += 1;
+    group.held ||= effect.status === "held";
+    groups.set(key, group);
+  };
+  event.deadlines.forEach((effect) => add(effect, true));
+  event.effects.forEach((effect) => add(effect, false));
+  return [...groups.values()].map(({ effect, deadline, count, held }) => {
+    const classes = ["tag", effect.kind, deadline && "deadline", held && "held"];
+    const text = `${FX_WORDS[effect.kind] ?? effect.kind} ${effect.name}${count > 1 ? ` ×${count}` : ""}`;
+    return el("span", classes.filter(Boolean).join(" "), text);
   });
 }
 
@@ -434,16 +503,16 @@ function labelParts(event) {
         parts.push(el("span", "from", ` ← op ${event.input.from}`));
       }
       if (event.admission === "Hold") muted(" · held for a chain fact");
-      const all = [...chips(event.deadlines, true), ...chips(event.effects, false)];
-      if (all.length > 5) {
-        parts.push(...all.slice(0, 4));
-        muted(` +${all.length - 4}`);
-      } else if (all.length) {
-        parts.push(...all);
+      const labels = tags(event);
+      if (labels.length > 4) {
+        labels.splice(3, labels.length - 3, el("span", "tag", `+${labels.length - 3} more`));
+      }
+      if (labels.length) {
+        const group = el("span", "tags", "→");
+        group.append(...labels);
+        parts.push(group);
       } else if (event.input.kind === "tick") {
         muted(" · nothing due");
-      } else {
-        muted(" · no effects");
       }
       break;
     }
@@ -461,43 +530,29 @@ function labelParts(event) {
     case "refused":
       name(event.input.name);
       if (event.input.from) parts.push(el("span", "from", ` ← op ${event.input.from}`));
-      muted(` · refused before the journal (${event.verdict})`);
+      muted(` · refused before the journal`);
       break;
     case "lost":
       name(event.input.name);
+      if (event.input.from) parts.push(el("span", "from", ` ← op ${event.input.from}`));
       muted(` · lost: ${event.reason}`);
       break;
     case "restart":
       name(event.why === "crash" ? "Crash, restart" : "Back up");
-      muted(
-        ` · replayed ${event.replayed} entries${event.matches === true ? ", same state" : ""} · ${event.pending.length} in the outbox`,
-      );
+      muted(` · replayed ${event.replayed}${event.matches === true ? ", same state" : ""}`);
       break;
     case "caught_up":
       name("Caught up");
-      muted(` · ${event.owed.length} owed effects run again, ${event.over.length} no longer owed`);
+      muted(` · ${event.owed.length} run again, ${event.over.length} ended`);
       break;
     case "offline":
       name("Down");
-      muted(event.abandoned.length ? ` · ${event.abandoned.length} results die with it` : "");
       break;
     case "note":
       muted(event.text);
       break;
   }
   return parts;
-}
-
-function rowTitle(event) {
-  const where = operatorName(event.lane);
-  switch (event.type) {
-    case "step":
-      return `${where} at ${event.at}: ${event.input.kind} ${event.input.name}. ${event.input.detail}`;
-    case "tx":
-      return `${event.from} → ${event.name} at ${event.at}: ${event.detail}`;
-    default:
-      return `${where} at ${event.at}`;
-  }
 }
 
 // ---- Wires --------------------------------------------------------------------------------
@@ -565,6 +620,7 @@ const FLIGHT_WIRE = {
   tx: "tx",
   caught_up: "other",
   tick: "other",
+  setting: "other",
 };
 
 /// Dashed wires for what is still in flight: from the row that sent it to the foot of its lane.
@@ -583,7 +639,9 @@ function drawPending() {
     path.setAttribute("d", curve(a, b));
     path.dataset.from = flight.cause;
     path.dataset.flight = flight.id;
-    if (flight.cause === view.selected) path.classList.add("hot");
+    if (flight.cause === view.selected || flight.id === view.selectedFlight) {
+      path.classList.add("hot");
+    }
     paths.push(path);
   }
   group.replaceChildren(...paths);
@@ -640,20 +698,31 @@ function consequences(event) {
   return items.map((item) => store.consumer.get(item)).filter((id) => id !== undefined);
 }
 
-function select(id, { scroll = false } = {}) {
+function select(id, { scroll = false, tab = "step" } = {}) {
   view.selected = id;
-  view.tab = "step";
+  if (tab) view.tab = tab;
   view.inspection = null;
   markSelection();
   renderPanel();
   renderHeads();
-  if (scroll && id !== null) {
-    const row = view.rowEls.get(id);
-    if (row) {
-      view.follow = false;
-      row.scrollIntoView({ block: "center", behavior: "smooth" });
-    }
+  if (scroll && id !== null) reveal(id);
+}
+
+/// Scrolls the board so a row sits in the middle of the lanes, between the cards and what is in
+/// flight, with its own lane in view. The tour needs it in place at once.
+function reveal(id, behavior = "smooth") {
+  const index = view.rowOf.get(id);
+  if (index === undefined) return;
+  view.follow = false;
+  const board = $("board");
+  const between = board.clientHeight - $("heads").offsetHeight - $("band").offsetHeight;
+  const top = view.rows[index].top + ROW_H / 2 - between / 2;
+  let left = board.scrollLeft;
+  const x = laneX(store.byId.get(id).lane);
+  if (x < left + TIME_W + 16 || x > left + board.clientWidth - 16) {
+    left = x - (TIME_W + board.clientWidth) / 2;
   }
+  board.scrollTo({ top: Math.max(0, top), left: Math.max(0, left), behavior });
 }
 
 function markSelection() {
@@ -663,7 +732,8 @@ function markSelection() {
   const id = view.selected;
   $("board").classList.toggle("focused", id !== null);
   for (const wire of $("wires").querySelectorAll(".wire")) {
-    const hot = id !== null && (Number(wire.dataset.from) === id || Number(wire.dataset.to) === id);
+    const hot =
+      id !== null && (Number(wire.dataset.from) === id || Number(wire.dataset.to) === id);
     wire.classList.toggle("hot", hot);
   }
   const event = store.byId.get(id);
@@ -687,35 +757,39 @@ function neighbour(id, direction, sameLane) {
 
 // ---- Lane heads ---------------------------------------------------------------------------
 
-function focusRequest() {
-  return store.chain.find((request) => request.e3 === view.focus) ?? null;
-}
-
 function renderHeads() {
   const heads = $("heads");
   heads.style.width = `${view.width}px`;
   const corner = el("div", "corner");
   corner.append(el("span", "eyebrow", "time"));
   const selectedLane = store.byId.get(view.selected)?.lane;
+  const operators = view.order
+    .map((number) => store.operators.find((op) => op.number === number))
+    .filter(Boolean);
   heads.replaceChildren(
     corner,
     chainCard(selectedLane === 0),
-    ...store.operators.map((op) => operatorCard(op, selectedLane === op.number)),
+    ...operators.map((op) => operatorCard(op, selectedLane === op.number)),
   );
 }
 
 function chainCard(selected) {
   const card = el("div", selected ? "card selected" : "card");
   const title = el("div", "card-title");
-  title.append(el("span", "card-role", "Chain"));
+  const request = el("button", "card-action", "+ E3");
+  request.type = "button";
+  request.title = "Request another E3, on the terms in Settings";
+  request.addEventListener("click", requestE3);
+  title.append(el("span", "card-role", "Chain"), request);
   card.append(title, el("div", "card-meta", `block ${fmt(store.now)}`));
-  const request = focusRequest();
-  if (request) {
-    card.append(el("div", "card-phase", `E3 ${request.e3} · ${request.stage}`));
-    const over = ["Complete", "Failed"].includes(request.stage);
-    card.append(
-      el("div", "card-meta", over ? `${request.holders.length} nodes still hold it` : `deadline ${fmt(request.deadline)}`),
-    );
+  const focused = focusRequest();
+  if (focused) {
+    card.append(el("div", "card-phase", `E3 ${focused.e3} · ${focused.stage}`));
+    const over = ["Complete", "Failed"].includes(focused.stage);
+    const meta = over
+      ? `${focused.holders.length} nodes still hold it`
+      : `times out after ${fmt(focused.deadline)}`;
+    card.append(el("div", "card-meta", meta));
   }
   return card;
 }
@@ -740,6 +814,10 @@ function role(op, request) {
   return parts.join(" · ");
 }
 
+function link(number) {
+  return store.network?.links.find((l) => l.operator === number);
+}
+
 function operatorCard(op, selected) {
   const card = el("div", selected ? "card selected" : "card");
   const title = el("div", "card-title");
@@ -747,7 +825,7 @@ function operatorCard(op, selected) {
   dot.title = op.up ? (op.recovering ? "up, catching up with the chain" : "up") : "down";
   const name = el("button", "card-name", `op ${op.number}`);
   name.type = "button";
-  name.title = `${op.address}\nFaults and outbox`;
+  name.title = `${op.address}\nFaults, settings and outbox`;
   name.addEventListener("click", (event) => operatorMenu(op.number, event.currentTarget));
   title.append(dot, name);
   card.append(title);
@@ -768,11 +846,16 @@ function operatorCard(op, selected) {
   meta.title = `${op.since_snapshot} journal entries after the snapshot${op.snapshot !== null ? ` taken after step ${op.snapshot}` : ""}`;
   card.append(meta);
   const badges = el("div", "badges");
+  const own = link(op.number);
   if (!op.up) badges.append(el("span", "badge fault", "down"));
   if (op.recovering) badges.append(el("span", "badge chain", "catching up"));
   if (op.stalled) badges.append(el("span", "badge fault", "writer stalled"));
   if (op.faulty) badges.append(el("span", "badge fault", "cheats"));
+  if (op.draining) badges.append(el("span", "badge chain", "draining"));
   if (op.lag) badges.append(el("span", "badge chain", `reads ${op.lag} s late`));
+  if (own?.cut) badges.append(el("span", "badge fault", "cut off"));
+  if (own?.latency) badges.append(el("span", "badge chain", `+${own.latency} s link`));
+  if (own?.drop) badges.append(el("span", "badge chain", `${Math.round(own.drop * 100)}% lost`));
   if (badges.childElementCount) card.append(badges);
   return card;
 }
@@ -790,6 +873,7 @@ const FLIGHT_ICON = {
   tx: "▣",
   tick: "⏱",
   caught_up: "◎",
+  setting: "⚙",
 };
 
 function flightText(flight) {
@@ -803,7 +887,7 @@ function renderBand(animate) {
   band.style.width = `${view.width}px`;
   const corner = el("div", "corner");
   corner.append(el("div", "eyebrow", "in flight"), el("div", null, fmt(store.flights.length)));
-  const lanes = [0, ...store.operators.map((op) => op.number)];
+  const lanes = [0, ...view.order];
   const next = store.flights[0]?.id;
   const cells = lanes.map((lane) => {
     const cell = el("div", "band-cell");
@@ -840,6 +924,48 @@ function hoverFlight(flight, on) {
   if (flight.cause !== null) view.rowEls.get(flight.cause)?.classList.toggle("related", on);
 }
 
+const ACTION_TEXT = {
+  expedite: "Deliver next",
+  duplicate: "Duplicate",
+  drop: "Drop",
+  fail: "Fail the fetch",
+};
+
+const DELAYS = [
+  [10, "10 s"],
+  [60, "1 min"],
+  [600, "10 min"],
+  [3600, "1 h"],
+];
+
+/// The actions an item in flight takes, in one bar: what to do with it is a choice, not a list.
+function flightActions(flight) {
+  const actions = el("div", "actions");
+  const act = (action, secs = 0) => () => send({ op: "act", item: flight.id, action, secs });
+  for (const action of flight.actions) {
+    if (action === "delay") {
+      const wrap = el("span", "delay");
+      const choose = el("select");
+      for (const [secs, text] of DELAYS) {
+        const option = el("option", null, text);
+        option.value = secs;
+        choose.append(option);
+      }
+      const button = el("button", null, "Delay by");
+      button.type = "button";
+      button.addEventListener("click", () => {
+        closePopover();
+        act("delay", Number(choose.value))();
+      });
+      wrap.append(button, choose);
+      actions.append(wrap);
+      continue;
+    }
+    actions.append(actionButton(ACTION_TEXT[action] ?? action, act(action)));
+  }
+  return actions;
+}
+
 // ---- Controls -----------------------------------------------------------------------------
 
 function renderControls() {
@@ -870,18 +996,21 @@ function renderStrip() {
   if (!request) return strip.replaceChildren(el("span", "stage", "No E3 yet"));
   const reached = new Map(request.stages);
   const failed = request.stage === "Failed";
-  const stages = failed
-    ? [...STAGES.filter((stage) => reached.has(stage)), "Failed"]
-    : STAGES;
+  const stages = failed ? [...STAGES.filter((stage) => reached.has(stage)), "Failed"] : STAGES;
   strip.replaceChildren(
     ...stages.map((stage) => {
       const at = reached.get(stage);
       const node = el("span", "stage");
       if (at !== undefined) node.classList.add("done");
       if (stage === request.stage) node.classList.add(failed ? "failed" : "now");
-      node.append(el("b", null, STAGE_NAMES[stage]), el("span", null, at !== undefined ? fmt(at) : "—"));
+      node.append(
+        el("b", null, STAGE_NAMES[stage]),
+        el("span", null, at !== undefined ? fmt(at) : "—"),
+      );
       node.title =
-        stage === "Failed" && request.failed ? `Failed: ${request.failed}` : `${stage}${at !== undefined ? ` at ${at}` : ""}`;
+        stage === "Failed" && request.failed
+          ? `Failed: ${request.failed}`
+          : `${stage}${at !== undefined ? ` at ${at}` : ""}`;
       return node;
     }),
   );
@@ -909,8 +1038,9 @@ async function play() {
 async function step() {
   view.follow = true;
   const reply = await send({ op: "step", count: 1 }, { animate: true });
-  const last = store.events[store.events.length - 1];
+  const last = [...store.events].reverse().find(visible);
   if (reply?.ok && last && view.selected !== null) select(last.id);
+  return reply;
 }
 
 async function runTo(spec) {
@@ -948,21 +1078,26 @@ function closeMenus(except) {
 }
 
 function closePopover() {
-  $("popover").hidden = true;
-  if (view.selectedFlight !== null) {
+  const pop = $("popover");
+  pop.hidden = true;
+  pop.classList.remove("wide");
+  if (view.selectedFlight !== null && view.tab !== "flight") {
     view.selectedFlight = null;
     renderBand(false);
+    drawPending();
   }
 }
 
-function openPopover(anchor, children) {
+/// Opens the popover by `anchor`: an element, or where one was before the page redrew it.
+function openPopover(anchor, children, wide = false) {
   const pop = $("popover");
-  pop.replaceChildren(...children);
+  pop.replaceChildren(...children.filter(Boolean));
+  pop.classList.toggle("wide", wide);
   pop.hidden = false;
-  const box = anchor.getBoundingClientRect();
+  const box = anchor instanceof Element ? anchor.getBoundingClientRect() : anchor;
   const width = pop.offsetWidth;
   const height = pop.offsetHeight;
-  let left = Math.min(box.left, window.innerWidth - width - 12);
+  const left = Math.min(box.left, window.innerWidth - width - 12);
   let top = box.bottom + 6;
   if (top + height > window.innerHeight - 12) top = Math.max(12, box.top - height - 6);
   pop.style.left = `${Math.max(12, left)}px`;
@@ -979,58 +1114,120 @@ function actionButton(text, handler) {
   return button;
 }
 
+/// A button that shows whether its setting is on.
+function toggle(text, on, handler) {
+  const button = actionButton(text, handler);
+  button.setAttribute("aria-pressed", String(on));
+  return button;
+}
+
+/// Changes one operator's own link in the network's settings.
+function setLink(number, change) {
+  const network = structuredClone(store.network);
+  const current = network.links.find((l) => l.operator === number) ?? {
+    operator: number,
+    latency: 0,
+    drop: 0,
+    cut: false,
+  };
+  const updated = { ...current, ...change };
+  network.links = network.links.filter((l) => l.operator !== number);
+  if (updated.latency || updated.drop || updated.cut) network.links.push(updated);
+  return send({ op: "network", network });
+}
+
 function operatorMenu(number, anchor) {
   const op = store.operators.find((o) => o.number === number);
   if (!op) return;
   closeMenus();
-  const actions = el("div", "actions");
+  const own = link(number);
+  const process = el("div", "actions");
   if (op.up) {
-    actions.append(
+    process.append(
       actionButton("Crash and restart", () => fault({ op: "crash", operator: number }, "restart")),
       actionButton("Take down", () => send({ op: "down", operator: number })),
     );
   } else {
-    actions.append(actionButton("Bring back up", () => fault({ op: "up", operator: number }, "restart")));
+    process.append(
+      actionButton("Bring back up", () => fault({ op: "up", operator: number }, "restart")),
+    );
   }
-  actions.append(
-    actionButton(op.stalled ? "Unstall its writer" : "Stall its chain writer", () =>
-      send({ op: "stall", operator: number, on: !op.stalled }),
-    ),
-    actionButton(op.faulty ? "Deal honestly" : "Deal failing shares", () =>
+  const protocol = el("div", "actions");
+  protocol.append(
+    toggle("Deal failing shares", op.faulty, () =>
       send({ op: "cheat", operator: number, on: !op.faulty }),
     ),
+    toggle("Drain", op.draining, () => send({ op: "drain", operator: number, on: !op.draining })),
   );
-  const lag = el("div", "actions");
+  const chain = el("div", "actions");
+  chain.append(
+    toggle("Stall its writer", op.stalled, () =>
+      send({ op: "stall", operator: number, on: !op.stalled }),
+    ),
+  );
   for (const secs of [0, 30, 300]) {
-    const button = actionButton(secs ? `${secs} s` : "none", () =>
-      send({ op: "lag", operator: number, secs }),
+    const text = secs ? `reads ${secs} s late` : "reads on time";
+    chain.append(
+      toggle(text, op.lag === secs, () => send({ op: "lag", operator: number, secs })),
     );
-    if (op.lag === secs) button.setAttribute("aria-pressed", "true");
-    lag.append(button);
   }
+  const network = el("div", "actions");
+  network.append(
+    toggle("Cut off", Boolean(own?.cut), () => setLink(number, { cut: !own?.cut })),
+    actionButton("Its link…", () => openSettings("network")),
+  );
+  const tickets = el("input");
+  tickets.type = "number";
+  tickets.min = 0;
+  tickets.max = 1000;
+  tickets.value = store.setup?.tickets ?? 10;
+  const registry = el("div", "field-inline");
+  registry.append(
+    el("span", null, "Tickets"),
+    tickets,
+    actionButton("Set", () =>
+      send({ op: "registry", operator: number, tickets: Number(tickets.value) }),
+    ),
+    actionButton("Deactivate", () => send({ op: "registry", operator: number, active: false })),
+  );
   const outbox = el("ul", "outbox");
   for (const entry of op.outbox) {
     const item = el("li");
     const kind = FX_WORDS[entry.kind] ?? entry.kind;
-    item.append(el("span", "muted", entry.key), el("span", null, `${kind} ${entry.name}`), el("span", "state", entry.state));
+    item.append(
+      el("span", "muted", entry.key),
+      el("span", null, `${kind} ${entry.name}`),
+      el("span", "state", entry.state),
+    );
     outbox.append(item);
   }
-  openPopover(anchor, [
-    el("h4", null, `op ${number} · ${op.short}`),
-    p(
-      `${op.steps} steps journaled; snapshot ${op.snapshot !== null ? `after step ${op.snapshot}` : "not taken yet"}, ${op.since_snapshot} entries after it.`,
-      "muted",
-    ),
-    actions,
-    el("span", "eyebrow", "Reads the chain late by"),
-    lag,
-    el("span", "eyebrow", `Outbox (${op.outbox.length})`),
-    op.outbox.length ? outbox : p("empty", "muted"),
-    line(book(BOOK.crash), " ", book(BOOK.outbox)),
-  ]);
+  openPopover(
+    anchor,
+    [
+      el("h4", null, `op ${number} · ${op.short}`),
+      p(
+        `${op.steps} steps journaled; snapshot ${op.snapshot !== null ? `after step ${op.snapshot}` : "not taken yet"}, ${op.since_snapshot} entries after it.`,
+        "muted",
+      ),
+      el("span", "eyebrow group-title", "Its process"),
+      process,
+      el("span", "eyebrow group-title", "What it does"),
+      protocol,
+      el("span", "eyebrow group-title", "Its chain access"),
+      chain,
+      el("span", "eyebrow group-title", "Its network"),
+      network,
+      el("span", "eyebrow group-title", "In the registry, from the next request"),
+      registry,
+      el("span", "eyebrow group-title", `Outbox (${op.outbox.length})`),
+      op.outbox.length ? outbox : p("empty", "muted"),
+      line(book(BOOK.crash), " ", book(BOOK.draining)),
+    ],
+    true,
+  );
 }
 
-/// Sends a fault, then shows the restart it caused.
+/// Sends a fault, then shows the event it caused.
 async function fault(command, type) {
   const reply = await send(command);
   if (!reply?.ok) return;
@@ -1038,590 +1235,85 @@ async function fault(command, type) {
   if (last) select(last.id, { scroll: true });
 }
 
-const ACTION_TEXT = {
-  expedite: "Deliver next",
-  delay: "Delay 10 s",
-  duplicate: "Duplicate",
-  drop: "Drop",
-  fail: "Fail the fetch",
-};
-
-function flightActions(flight) {
-  const actions = el("div", "actions");
-  for (const action of flight.actions) {
-    actions.append(
-      actionButton(ACTION_TEXT[action] ?? action, () =>
-        send({ op: "act", item: flight.id, action, secs: 10 }),
-      ),
-    );
-    if (action === "delay") {
-      actions.append(
-        actionButton("Delay 10 min", () => send({ op: "act", item: flight.id, action, secs: 600 })),
-      );
-    }
-  }
-  return actions;
-}
-
 function flightMenu(id, anchor) {
   const flight = store.flights.find((f) => f.id === id);
   if (!flight) return;
   closeMenus();
+  // Redrawing the band replaces the chip: keep where it was.
+  const box = anchor.getBoundingClientRect();
   view.selectedFlight = id;
   renderBand(false);
+  drawPending();
   const cause = store.byId.get(flight.cause);
   const children = [
     el("h4", null, `${flight.name} → ${operatorName(flight.lane)}`),
     p(flight.detail, "muted"),
     p(`Sent at ${fmt(flight.sent)}, due at ${fmt(flight.due)}.`),
   ];
-  if (cause) children.push(line("Sent by ", goto(cause.id, `${operatorName(cause.lane)}'s row at ${fmt(cause.at)}`)));
+  if (cause) {
+    children.push(line("Sent by ", goto(cause.id, `${operatorName(cause.lane)}'s row`)));
+  }
   if (flight.actions.length) children.push(flightActions(flight));
   else if (flight.kind === "chain") {
-    children.push(p("The reader reads the chain's log in order; change the operator's lag instead.", "muted"));
+    children.push(
+      p("The reader reads the chain's log in order; change the operator's lag instead.", "muted"),
+    );
   } else if (flight.kind === "signature") {
     children.push(p("The operator key answers at once.", "muted"));
   }
-  openPopover(anchor, children);
+  openPopover(box, children);
 }
 
-// ---- The inspector ------------------------------------------------------------------------
+// ---- Requests, worlds and scenarios -------------------------------------------------------
 
-function showTab(tab) {
-  view.tab = tab;
-  view.panelKey = null;
-  renderPanel();
+async function requestE3() {
+  const reply = await send({ op: "request", terms: prefs.terms });
+  if (!reply?.ok) return;
+  view.awaiting = reply.requested;
+  toast(
+    `E3 ${reply.requested} is requested. Its call lands in a second, and the page follows it from then on.`,
+  );
 }
 
-function renderPanel() {
-  for (const button of $("tabs").querySelectorAll("button")) {
-    button.setAttribute("aria-selected", String(button.value === view.tab));
-  }
-  const panel = $("panel");
-  const show = (nodes) => panel.replaceChildren(...nodes.filter((node) => node));
-  if (view.tab === "e3") return show(e3Panel());
-  if (view.tab === "flight") return show(flightPanel());
-  // A step's page changes only as what it sent lands.
-  const event = store.byId.get(view.selected);
-  const landed = event ? consequences(event).length : 0;
-  const pending = event ? store.flights.filter((f) => f.cause === event.id).length : 0;
-  const key = `${store.run}:${view.selected}:${landed}:${pending}`;
-  if (view.panelKey === key) return;
-  const same = view.panelKey?.startsWith(`${store.run}:${view.selected}:`);
-  const scroll = panel.scrollTop;
-  view.panelKey = key;
-  show(event ? eventPanel(event) : introPanel());
-  panel.scrollTop = same ? scroll : 0;
-}
-
-function legend() {
-  const list = el("div", "legend");
-  for (const [kind, text] of LEGEND) {
-    const swatch = el("span", "swatch");
-    swatch.append(el("span", `mark ${kind}`));
-    list.append(swatch, el("span", null, text));
-  }
-  return list;
-}
-
-function introPanel() {
-  return [
-    el("h2", null, "One step at a time"),
-    p(
-      "Press Step to deliver the next thing in flight, or Play. Click a row to see that step: the input, the deadlines it passed, the effects it asked for, what the engine committed, and the outbox after it.",
-      "lede",
-    ),
-    el("h3", "eyebrow", "Marks"),
-    legend(),
-    el("h3", "eyebrow", "Faults"),
-    p(
-      "Click an operator's name to crash it, take it down, stall its chain writer, or have it deal shares whose proof fails. Click something in the band below the lanes to drop, delay, duplicate or hurry it. Try ▾ sets up a scenario.",
-    ),
-    line(book(BOOK.step), " ", book(BOOK.sim)),
-  ];
-}
-
-function eventPanel(event) {
-  switch (event.type) {
-    case "step":
-      return stepPanel(event);
-    case "tx":
-      return txPanel(event);
-    case "refused":
-      return refusedPanel(event);
-    case "lost":
-      return lostPanel(event);
-    case "restart":
-      return restartPanel(event);
-    case "caught_up":
-      return caughtUpPanel(event);
-    case "offline":
-      return offlinePanel(event);
-    default:
-      return [el("h2", null, operatorName(event.lane)), p(event.text ?? "", "lede")];
-  }
-}
-
-function header(title, event) {
-  const nav = el("div", "nav-row");
-  const navButton = (text, id) => {
-    const button = el("button", "btn", text);
-    button.type = "button";
-    button.disabled = id === null;
-    button.addEventListener("click", () => select(id, { scroll: true }));
-    return button;
+/// A new world from the settings, or from `overrides` for a scenario.
+async function reset(overrides = {}) {
+  stopPlaying();
+  const setup = {
+    ...prefs.world,
+    terms: prefs.terms,
+    network: store.network ?? undefined,
+    timing: store.timing ?? undefined,
+    ...overrides,
   };
-  nav.append(
-    navButton("◀ lane", neighbour(event.id, -1, true)),
-    navButton("lane ▶", neighbour(event.id, 1, true)),
-    navButton("cause", event.cause ?? null),
-  );
-  return [el("h2", null, title), p(`at ${fmt(event.at)} s · ${event.e3 !== null ? `E3 ${event.e3}` : "no E3"}`, "lede"), nav];
+  return send({ op: "reset", setup });
 }
 
-function causeLine(event) {
-  const cause = store.byId.get(event.cause);
-  if (!cause) return null;
-  const travel = event.at - event.sent;
-  return line(
-    `Sent at ${fmt(event.sent)} by `,
-    goto(cause.id, `${operatorName(cause.lane)}'s row`),
-    travel ? `, ${seconds(travel)} on the way.` : ", in the same second.",
-  );
-}
-
-const ADMISSION_TEXT = {
-  Deliver: "the node uses it now.",
-  Fetch: "the node uses it once its blobs are in the store, so it fetches them first.",
-  Hold: "it waits in the hold for the chain fact that lets the node judge it.",
+/// Defaults for a scenario: the world it is told with, whatever the settings say.
+const PLAIN = {
+  operators: 4,
+  seed: 7,
+  snapshot_every: 10,
+  tickets: 10,
+  terms: {
+    size: "minimum",
+    compute: 300,
+    seed: 4,
+    tickets: 99,
+    dkg: 10000,
+    compute_window: 3600,
+    decryption_window: 3600,
+  },
+  network: { latency: { min: 1, max: 1 }, drop: 0, duplicate: 0, links: [] },
+  timing: {
+    proving: { min: 1, max: 1 },
+    checking: { min: 1, max: 1 },
+    fetching: { min: 1, max: 1 },
+    inclusion: { min: 1, max: 1 },
+  },
 };
-
-/// Where an item went: the row that delivered it, still in flight, or nowhere.
-function fate(item) {
-  const consumer = store.byId.get(store.consumer.get(item));
-  if (consumer) {
-    const word = consumer.type === "refused" ? "refused by" : consumer.type === "lost" ? "lost to" : "→";
-    return [`${word} `, goto(consumer.id, `${operatorName(consumer.lane)} at ${fmt(consumer.at)}`)];
-  }
-  const flight = store.flights.find((f) => f.id === item);
-  if (flight) return [`in flight to ${operatorName(flight.lane)}, due ${fmt(flight.due)}`];
-  return ["called off, or dropped"];
-}
-
-function effectList(effects) {
-  const list = el("ul", "effects");
-  for (const effect of effects) {
-    const item = el("li", `effect ${effect.kind}`);
-    const what = el("span", "what");
-    what.append(el("b", null, FX_WORDS[effect.kind] ?? effect.kind), ` ${effect.name}`);
-    const sub = el("span", "sub");
-    const parts = [effect.detail];
-    sub.append(...parts);
-    const fates = el("span", "sub");
-    const outcomes = effect.items.map(fate);
-    outcomes.forEach((outcome, index) => {
-      if (index) fates.append(" · ");
-      fates.append(...outcome);
-    });
-    if (effect.lost.length) {
-      fates.append(`${outcomes.length ? " · " : ""}lost on the way to ${effect.lost.map((n) => `op ${n}`).join(", ")}`);
-    }
-    if (effect.status === "held") fates.append("held in the outbox");
-    if (effect.status === "done" && !effect.items.length && !effect.lost.length) {
-      fates.append(effect.kind === "note" ? "written to the node's notes" : "done at once");
-    }
-    item.append(el("span", "key", effect.key), what, sub, fates);
-    const link = book(effect.link);
-    if (link) {
-      const linkLine = el("span", "sub");
-      linkLine.append(link);
-      item.append(linkLine);
-    }
-    list.append(item);
-  }
-  return list;
-}
-
-function outboxList(entries) {
-  if (!entries.length) return p("Empty: nothing is owed.", "muted");
-  const list = el("ul", "outbox");
-  for (const entry of entries) {
-    const item = el("li");
-    item.append(el("span", "muted", entry.key), el("span", null, `${FX_WORDS[entry.kind] ?? entry.kind} ${entry.name}`), el("span", "state", entry.state));
-    list.append(item);
-  }
-  return list;
-}
-
-function stepPanel(event) {
-  const nodes = header(`op ${event.lane} · step ${event.seq}`, event);
-  nodes.push(el("h3", "eyebrow", "The input"));
-  const input = el("div", "effect");
-  input.style.gridTemplateColumns = "22px minmax(0, 1fr)";
-  input.style.borderLeft = "0";
-  input.style.paddingLeft = "0";
-  const swatch = el("span", "swatch");
-  swatch.style.position = "relative";
-  swatch.style.height = "18px";
-  const mark = el("span", `mark ${event.input.kind}`);
-  mark.style.left = "50%";
-  swatch.append(mark);
-  const what = el("span", "what");
-  what.append(el("b", null, event.input.kind.replace("_", " ")), ` ${event.input.name}`);
-  if (event.input.from) what.append(` from op ${event.input.from}`);
-  input.append(swatch, what);
-  nodes.push(input);
-  if (event.input.detail) nodes.push(p(event.input.detail, "muted"));
-  nodes.push(causeLine(event));
-  if (event.admission) {
-    nodes.push(line(`Admission before the journal: ${event.admission}, ${ADMISSION_TEXT[event.admission] ?? ""} `, book(event.admission === "Hold" ? BOOK.hold : BOOK.rule)));
-  }
-  if (event.answers) {
-    nodes.push(p(`It answers outbox entry ${event.answers}, which ends in this same commit.`));
-  }
-  nodes.push(line(book(event.input.link)));
-
-  nodes.push(el("h3", "eyebrow", "① Deadlines that had passed"));
-  nodes.push(
-    event.deadlines.length
-      ? effectList(event.deadlines)
-      : p("None. Every step applies them first, so a late timer cannot stretch a cutoff.", "muted"),
-  );
-  nodes.push(line(book(BOOK.step)));
-
-  nodes.push(el("h3", "eyebrow", `② What the input asked for (${event.effects.length})`));
-  nodes.push(event.effects.length ? effectList(event.effects) : p("Nothing.", "muted"));
-  nodes.push(line(book(BOOK.effects)));
-
-  nodes.push(el("h3", "eyebrow", "The engine"));
-  const count = event.deadlines.length + event.effects.length;
-  nodes.push(
-    p(
-      `One transaction: the input with its time, ${count} effect${count === 1 ? "" : "s"} into the outbox${event.answers ? `, the end of entry ${event.answers}` : ""}${event.snapshot ? ", and a snapshot of the whole state" : ""}. Only then do the effects run.`,
-    ),
-    p(
-      event.snapshot
-        ? `The snapshot replaced the journal before it; a restart now starts here.`
-        : `${event.since_snapshot} journal entr${event.since_snapshot === 1 ? "y" : "ies"} after the latest snapshot (one every ${store.setup?.snapshot_every ?? "?"} steps): a restart replays ${event.since_snapshot === 1 ? "it" : "them"}.`,
-      "muted",
-    ),
-  );
-  if (event.stopped.length) {
-    nodes.push(
-      line(`No longer owed after this step, so the runtime stopped them and ended their entries: ${event.stopped.join(", ")}. `, book(BOOK.owed)),
-    );
-  }
-  nodes.push(line(book(BOOK.commit)));
-
-  nodes.push(el("h3", "eyebrow", `The outbox after the step (${event.outbox.length})`));
-  nodes.push(outboxList(event.outbox), line(book(BOOK.outbox)));
-
-  nodes.push(el("h3", "eyebrow", "The node's state"));
-  const change = el("div", "change");
-  if (event.before === event.after) {
-    change.append(el("span", null, event.after ?? "holds no state for this E3"), el("span", "muted", "(unchanged)"));
-  } else {
-    change.append(
-      el("span", null, event.before ?? "nothing"),
-      el("span", "arrow", "→"),
-      el("b", null, event.after ?? "let the E3 go"),
-    );
-  }
-  nodes.push(change, stateBlock(event));
-  return nodes;
-}
-
-function stateBlock(event) {
-  const holder = el("div");
-  const button = el("button", "btn", `Show op ${event.lane}'s state after this step`);
-  button.type = "button";
-  const render = (data) => {
-    holder.replaceChildren(
-      p(`Rebuilt by replaying op ${data.operator}'s journal up to step ${data.seq}, as a restart would.`, "muted"),
-      tree(data.state),
-    );
-  };
-  button.addEventListener("click", async () => {
-    button.disabled = true;
-    try {
-      const response = await fetch(`/api/inspect?event=${event.id}&run=${store.run}`);
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
-      view.inspection = { id: event.id, data };
-      render(data);
-    } catch (error) {
-      button.disabled = false;
-      toast(error.message || "The state is not available.", true);
-    }
-  });
-  holder.append(button);
-  if (view.inspection?.id === event.id) render(view.inspection.data);
-  return holder;
-}
-
-const KEY_FIELDS = /^(stage|phase|own|aggregation|selection|failure|published|roster|committee|expelled|end|slot):/;
-
-/// `Debug` output as a tree that folds at each brace.
-function tree(text) {
-  const root = el("div", "tree");
-  const stack = [{ node: root, depth: 0 }];
-  for (const raw of text.split("\n")) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    const top = stack[stack.length - 1];
-    if (/^[}\])],?$/.test(trimmed) && stack.length > 1) {
-      stack.pop();
-      top.node.parentElement.append(el("div", "close", trimmed));
-      continue;
-    }
-    if (/[{([]$/.test(trimmed)) {
-      const details = el("details");
-      details.open = stack.length <= 2;
-      const summary = el("summary", KEY_FIELDS.test(trimmed) ? "key-line" : null, trimmed);
-      const children = el("div", "children");
-      details.append(summary, children);
-      top.node.append(details);
-      stack.push({ node: children });
-      continue;
-    }
-    top.node.append(el("div", KEY_FIELDS.test(trimmed) ? "leaf key-line" : "leaf", trimmed));
-  }
-  return root;
-}
-
-function txPanel(event) {
-  if (event.setup) {
-    const nodes = [el("h2", null, "The registry, at time 0"), p(event.detail, "lede")];
-    nodes.push(
-      p(
-        "Before any request, the chain lists the operators: each active, with ten tickets, its own bond owner, and enabled; and the slashing manager and vote validity that each request snapshots. Every node reads these facts at time 0 and builds its copy of the registry.",
-      ),
-    );
-    nodes.push(el("h3", "eyebrow", `Facts (${event.facts.length})`));
-    const list = el("ul", "list");
-    for (const fact of event.facts) list.append(el("li", null, `${fact.name} · ${fact.detail}`));
-    nodes.push(list, line(book(event.facts[2]?.link)));
-    return nodes;
-  }
-  const nodes = header(`Chain · block ${fmt(event.at)}`, event);
-  nodes.push(el("h3", "eyebrow", "The call"));
-  nodes.push(line(el("b", null, `${event.from} → ${event.name}`), ` · ${event.detail}`));
-  nodes.push(causeLine(event));
-  nodes.push(
-    event.accepted
-      ? p(event.facts.length ? "The contracts took it and logged:" : "The contracts took it; it logs nothing the nodes read.")
-      : line(el("span", "pill bad", "refused"), ` ${event.reason}. The node learns of this only by what the chain logs, or does not.`),
-  );
-  nodes.push(line(book(event.link)));
-  if (event.facts.length) {
-    nodes.push(el("h3", "eyebrow", `Logged (${event.facts.length})`));
-    for (const fact of event.facts) {
-      nodes.push(line(el("b", null, fact.name), ` · ${fact.detail} `, book(fact.link)));
-      const reads = el("p", "muted");
-      reads.append("Read by ");
-      fact.items.forEach((item, index) => {
-        if (index) reads.append(" · ");
-        reads.append(...fate(item));
-      });
-      nodes.push(reads);
-    }
-  }
-  return nodes;
-}
-
-function refusedPanel(event) {
-  const nodes = header(`op ${event.lane} · refused`, event);
-  nodes.push(line(el("b", null, `Announced ${event.input.name}`), event.input.from ? ` from op ${event.input.from}` : ""));
-  nodes.push(p(event.input.detail, "muted"), causeLine(event));
-  nodes.push(
-    p(
-      event.verdict === "Full"
-        ? "Admission could use the message later, but the hold has no room for it. Nothing is journaled; the sender's re-send brings it again."
-        : "Admission found no use for the message: it is for an E3 this node does not hold or has ended, or for someone else. Nothing is journaled, so a flood of useless messages writes nothing.",
-    ),
-    line(book(BOOK.admission), " ", book(BOOK.rule)),
-  );
-  return nodes;
-}
-
-function lostPanel(event) {
-  const nodes = header(`${operatorName(event.lane)} · lost`, event);
-  const detail = event.input.detail ? ` · ${event.input.detail}` : "";
-  const from = event.input.from ? ` from op ${event.input.from}` : "";
-  nodes.push(line(el("b", null, `${event.input.kind} ${event.input.name}`), from, detail));
-  nodes.push(p(`Lost: ${event.reason}.`), causeLine(event));
-  nodes.push(
-    p(
-      "Gossip has no delivery receipt. The sender sends a message again, now and then, while it is still useful; a node that missed it gets another chance only that way.",
-      "muted",
-    ),
-    line(book(BOOK.resend)),
-  );
-  return nodes;
-}
-
-function restartPanel(event) {
-  const nodes = header(`op ${event.lane} · ${event.why === "crash" ? "crash and restart" : "back up"}`, event);
-  nodes.push(
-    p(
-      `The engine opened the store: ${event.snapshot !== null ? `the snapshot taken after step ${event.snapshot}` : "no snapshot, so the genesis state"}, then ${event.replayed} journal entr${event.replayed === 1 ? "y" : "ies"} replayed with their recorded times. Their effects are not run again: they were committed with their steps.`,
-    ),
-  );
-  if (event.matches === true) {
-    nodes.push(line(el("span", "pill ok", "same state"), " The rebuilt state equals the state the node stopped in."));
-  } else if (event.matches === false) {
-    nodes.push(line(el("span", "pill bad", "different"), " The rebuilt state differs from the state the node stopped in."));
-  }
-  if (event.abandoned.length) {
-    nodes.push(el("h3", "eyebrow", "Died with the process"));
-    const list = el("ul", "list");
-    for (const text of event.abandoned) list.append(el("li", null, text));
-    nodes.push(list, p("Their effects stay in the outbox, which runs them again if they are still owed.", "muted"));
-  }
-  nodes.push(el("h3", "eyebrow", `Recovered from the outbox (${event.pending.length})`));
-  nodes.push(outboxList(event.pending));
-  nodes.push(
-    p(
-      `They wait. First the reader catches up with the chain, from the last log the machine applied (${event.catch_up} log${event.catch_up === 1 ? "" : "s"} to read again now), because an E3 may have moved on meanwhile. Then the node runs the effects it still owes and ends the others.`,
-    ),
-    line(book(BOOK.restart), " ", book(BOOK.crash)),
-  );
-  return nodes;
-}
-
-function caughtUpPanel(event) {
-  const nodes = header(`op ${event.lane} · caught up`, event);
-  nodes.push(p("The reader has read every confirmed log once since the start. The node now asks its machine which recovered effects it still owes."));
-  nodes.push(el("h3", "eyebrow", `Still owed: run again (${event.owed.length})`));
-  nodes.push(event.owed.length ? effectList(event.owed) : p("None.", "muted"));
-  nodes.push(el("h3", "eyebrow", `No longer owed: ended (${event.over.length})`));
-  nodes.push(event.over.length ? effectList(event.over) : p("None.", "muted"));
-  nodes.push(line(book(BOOK.restart), " ", book(BOOK.owed)));
-  return nodes;
-}
-
-function offlinePanel(event) {
-  const nodes = header(`op ${event.lane} · down`, event);
-  nodes.push(
-    p(
-      "The process is gone; its store stays. While it is down, gossip sent to it is lost, and the chain goes on without it: its reader reads what it missed when it starts again.",
-    ),
-  );
-  if (event.abandoned.length) {
-    nodes.push(el("h3", "eyebrow", "Died with the process"));
-    const list = el("ul", "list");
-    for (const text of event.abandoned) list.append(el("li", null, text));
-    nodes.push(list);
-  }
-  nodes.push(line(book(BOOK.crash)));
-  return nodes;
-}
-
-function e3Panel() {
-  const request = focusRequest();
-  if (!request) return [el("h2", null, "No E3 yet"), p("Request one with New E3 ▾.", "lede")];
-  const nodes = [
-    el("h2", null, `E3 ${request.e3}`),
-    p(`${request.size} committee: N ${request.n}, H ${request.h}, T ${request.t}. Requested at ${fmt(request.requested_at)}.`, "lede"),
-  ];
-  nodes.push(el("h3", "eyebrow", "Stages on chain"));
-  const stages = el("dl", "kv");
-  for (const [stage, at] of request.stages) {
-    stages.append(el("dt", null, stage), el("dd", null, `at ${fmt(at)}`));
-  }
-  if (!["Complete", "Failed"].includes(request.stage)) {
-    stages.append(el("dt", null, "Times out"), el("dd", null, `after ${fmt(request.deadline)}`));
-  }
-  nodes.push(stages, line(book(BOOK.stages)));
-  const names = (list) => (list.length ? list.map((n) => `op ${n}`).join(", ") : "—");
-  nodes.push(el("h3", "eyebrow", "Who"));
-  const who = el("dl", "kv");
-  const committee = request.committee.length
-    ? request.committee.map((n, party) => `${party}: op ${n}`).join(" · ")
-    : "not finalized";
-  who.append(
-    el("dt", null, "Tickets"),
-    el("dd", null, names(request.tickets)),
-    el("dt", null, "Committee"),
-    el("dd", null, committee),
-    el("dt", null, "Roster"),
-    el("dd", null, names(request.roster)),
-    el("dt", null, "Expelled"),
-    el("dd", null, names(request.expelled)),
-    el("dt", null, "Key by"),
-    el("dd", null, request.key_by ? `op ${request.key_by}` : "—"),
-    el("dt", null, "Plaintext by"),
-    el("dd", null, request.plaintext_by ? `op ${request.plaintext_by}` : "—"),
-    el("dt", null, "Still held by"),
-    el("dd", null, names(request.holders)),
-  );
-  nodes.push(who, line(book(BOOK.leaving)));
-  const first = request.committee[0];
-  const handovers = [
-    ["key", request.key_by],
-    ["plaintext", request.plaintext_by],
-  ].filter(([, by]) => by && first && by !== first);
-  for (const [what, by] of handovers) {
-    nodes.push(
-      line(
-        `The ${what} came from op ${by}, not from party 0 (op ${first}): party 0 did not get it on chain in time, or could not aggregate, so the next member took over. `,
-        book(BOOK.failover),
-      ),
-    );
-  }
-  if (request.failed) {
-    nodes.push(el("h3", "eyebrow", "Failure"));
-    nodes.push(
-      p(`${request.failed}. Settled: ${request.settled ? "yes" : "no"}. Released by governance: ${request.released ? "yes" : "no"}.`),
-      line(book(BOOK.turns)),
-    );
-  }
-  nodes.push(
-    p(
-      request.compute === null
-        ? "The requester never publishes a ciphertext for this E3."
-        : `The requester computes for ${seconds(request.compute)} after the key is published.`,
-      "muted",
-    ),
-  );
-  return nodes;
-}
-
-function flightPanel() {
-  const nodes = [
-    el("h2", null, `In flight (${fmt(store.flights.length)})`),
-    p("In the order they will be delivered. The first is next.", "lede"),
-  ];
-  const list = el("div", "flights");
-  for (const flight of store.flights.slice(0, 300)) {
-    const row = el("div", "flight");
-    const what = el("div");
-    what.append(el("b", null, flightText(flight)), ` → ${operatorName(flight.lane)}`);
-    what.append(el("div", "muted", flight.detail));
-    row.append(el("span", "muted", `@ ${fmt(flight.due)}`), what);
-    if (flight.actions.length) {
-      const actions = flightActions(flight);
-      actions.className = "actions";
-      row.append(actions);
-    }
-    list.append(row);
-  }
-  nodes.push(list);
-  if (store.flights.length > 300) nodes.push(p(`… and ${fmt(store.flights.length - 300)} more.`, "muted"));
-  return nodes;
-}
-
-// ---- Scenarios ----------------------------------------------------------------------------
-
-const DEFAULT_SETUP = { operators: 4, size: "minimum", seed: 7, snapshot_every: 10, compute: 300 };
 
 function party(index) {
   return store.chain.find((request) => request.e3 === 1)?.committee[index];
-}
-
-async function reset(setup = {}) {
-  stopPlaying();
-  return send({ op: "reset", setup: { ...DEFAULT_SETUP, ...setup } });
 }
 
 async function until(until) {
@@ -1633,7 +1325,7 @@ const SCENARIOS = [
     title: "A quiet E3",
     text: "Four operators, a Minimum committee, nothing goes wrong. Step from the request to the plaintext.",
     run: async () => {
-      await reset();
+      await reset(PLAIN);
       return "Press Step. The first rows are the request, the seed, and each node's ticket.";
     },
   },
@@ -1641,76 +1333,95 @@ const SCENARIOS = [
     title: "Crash the aggregator in the middle of the DKG",
     text: "Party 0 crashes while it deals its shares. Watch the replay, the catch-up and the outbox.",
     run: async () => {
-      await reset();
+      await reset(PLAIN);
       await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" });
       await until({ kind: "time", at: 106 });
       await fault({ op: "crash", operator: party(0) }, "restart");
-      return `op ${party(0)} crashed while its shares were being dealt. The job's result died with it; once the reader has caught up, the outbox runs the job again.`;
+      return `op ${party(0)} crashed while its shares were being dealt. Once the reader has caught up, the outbox runs the job again.`;
     },
   },
   {
     title: "A dealer cheats",
     text: "Party 1 deals shares whose C2a proof fails. The others accuse it, vote, and slash it out.",
     run: async () => {
-      await reset();
+      await reset(PLAIN);
       await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" });
       await send({ op: "cheat", operator: party(1), on: true });
-      return `op ${party(1)} will deal failing shares. Step on: look for SharesChecked, then Accusation and Vote messages, and ProposeSlash.`;
+      return `op ${party(1)} will deal failing shares. Step on: look for its shares failing, then an accusation, votes, and ProposeSlash.`;
     },
   },
   {
     title: "The key publisher's writer stalls",
     text: "Party 0 makes the key but cannot reach the chain. After its 40-minute budget, the next member publishes.",
     run: async () => {
-      await reset();
+      await reset(PLAIN);
       await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" });
       await send({ op: "stall", operator: party(0), on: true });
-      return `op ${party(0)}'s calls now stay in its outbox. Run to "the key is published" to see who takes over.`;
+      return `op ${party(0)}'s calls now stay in its outbox. Run to "has its key published" to see who takes over.`;
     },
   },
   {
     title: "A member is down through the DKG",
     text: "Party 2 goes down right after the committee is finalized. The roster forms without it.",
     run: async () => {
-      await reset();
+      await reset(PLAIN);
       await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" });
       await send({ op: "down", operator: party(2) });
-      return `op ${party(2)} is down: gossip to it is lost. Bring it back up later from its menu, and watch it catch up.`;
+      return `op ${party(2)} is down: gossip to it is lost. Bring it back up from its menu, and watch it catch up.`;
+    },
+  },
+  {
+    title: "The network splits",
+    text: "Party 2 is cut off from the others, but keeps running. Its messages never cross, and the roster forms without it.",
+    run: async () => {
+      await reset(PLAIN);
+      await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" });
+      await setLink(party(2), { cut: true });
+      return `op ${party(2)} is on the other side of a split: look for "the network is split" in its lane.`;
+    },
+  },
+  {
+    title: "An operator drains",
+    text: "op 4 takes no new E3 before the seed arrives, so it submits no ticket and another operator gets its seat.",
+    run: async () => {
+      await reset(PLAIN);
+      await send({ op: "drain", operator: 4, on: true });
+      return "op 4 drains: step through the seed and the tickets, then look at the committee.";
+    },
+  },
+  {
+    title: "Slow proofs",
+    text: "Every job that makes a proof takes 2 to 10 minutes; checks take seconds. The DKG stretches over the window.",
+    run: async () => {
+      const timing = { ...PLAIN.timing, proving: { min: 120, max: 600 } };
+      await reset({ ...PLAIN, timing });
+      return 'Run to "has its key published": the gaps between rows are the proofs being made.';
     },
   },
   {
     title: "The requester never computes",
     text: "The key is published but no ciphertext comes. The nodes mark the E3 failed in turns, settle it, and let it go.",
     run: async () => {
-      await reset({ compute: null });
-      return 'Run to "the E3 fails", then to "every node lets the E3 go".';
+      await reset({ ...PLAIN, terms: { ...PLAIN.terms, compute: null } });
+      return 'Run to "fails", then to "is let go by every node".';
     },
   },
   {
     title: "A lossy network and a Micro committee",
     text: "Ten operators, N 9. A tenth of messages lost, a fifth twice, up to 3 s late. Re-sends make up for it.",
     run: async () => {
-      await reset({ operators: 10, size: "micro" });
-      await send({ op: "network", network: { delay: 3, drop: 0.1, duplicate: 0.2 } });
+      const network = { ...PLAIN.network, latency: { min: 1, max: 3 }, drop: 0.1, duplicate: 0.2 };
+      await reset({ ...PLAIN, operators: 10, terms: { ...PLAIN.terms, size: "micro" }, network });
       return "Look for red crosses on the wires: messages that never arrived.";
-    },
-  },
-  {
-    title: "A node reads the chain late",
-    text: "op 1 reads every log 30 s after its block, as a node waiting for confirmations would.",
-    run: async () => {
-      await reset();
-      await send({ op: "lag", operator: 1, secs: 30 });
-      return "op 1's chain reads arrive 30 s after the others'.";
     },
   },
 ];
 
 function renderScenarios() {
   const menu = $("scenario-menu");
-  menu.append(p("Each one starts over, then sets the scene and pauses.", "menu-note"));
+  menu.append(p("Each one starts a new world, sets the scene and pauses.", "menu-note"));
   for (const scenario of SCENARIOS) {
-    const button = el("button");
+    const button = el("button", "menu-item");
     button.type = "button";
     button.append(scenario.title, el("small", null, scenario.text));
     button.addEventListener("click", async () => {
@@ -1734,6 +1445,11 @@ function setTheme(theme) {
   }
 }
 
+function help(open) {
+  $("help").hidden = !open;
+  $("help-button").setAttribute("aria-expanded", String(open));
+}
+
 function setUp() {
   setTheme(document.documentElement.dataset.theme);
   $("theme").addEventListener("click", (event) => {
@@ -1745,8 +1461,10 @@ function setUp() {
   view.speed = Number($("speed").value);
   $("focus").addEventListener("change", (event) => {
     view.focus = Number(event.target.value);
+    layout();
     renderRows();
     renderHeads();
+    renderBand(false);
     renderStrip();
     view.panelKey = null;
     renderPanel();
@@ -1760,6 +1478,8 @@ function setUp() {
       closePopover();
       panel.hidden = !open;
       button.setAttribute("aria-expanded", String(open));
+      // A long menu scrolls instead of running off the window.
+      if (open) panel.style.maxHeight = `${window.innerHeight - panel.getBoundingClientRect().top - 12}px`;
     });
   }
   for (const button of document.querySelectorAll("[data-run]")) {
@@ -1768,57 +1488,17 @@ function setUp() {
       runTo(button.dataset.run);
     });
   }
-  $("request-menu").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = new FormData(event.target);
-    const compute = form.get("compute") === "never" ? null : Number(form.get("compute"));
-    closeMenus();
-    await send({ op: "request", size: form.get("size"), compute });
-    view.focus = store.chain[store.chain.length - 1]?.e3 ?? view.focus;
-    renderControls();
-    renderHeads();
-    toast(`E3 ${view.focus} is requested: its call lands in a second.`);
-  });
-  $("network-menu").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = new FormData(event.target);
-    closeMenus();
-    const network = {
-      delay: Number(form.get("delay")),
-      drop: Number(form.get("drop")),
-      duplicate: Number(form.get("duplicate")),
-    };
-    const reply = await send({ op: "network", network });
-    if (reply?.ok) toast("The network carries what is sent from now on this way.");
-  });
-  $("reset-menu").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = new FormData(event.target);
-    closeMenus();
-    await reset({
-      operators: Number(form.get("operators")),
-      size: form.get("size"),
-      seed: Number(form.get("seed")),
-      snapshot_every: Number(form.get("snapshot_every")),
-      compute: form.get("compute") === "never" ? null : Number(form.get("compute")),
-    });
-  });
   for (const menu of document.querySelectorAll(".menu-panel")) {
     menu.addEventListener("click", (event) => event.stopPropagation());
   }
   document.addEventListener("click", (event) => {
     if (!event.target.closest(".menu")) closeMenus();
-    if (!event.target.closest("#popover, .chip, .card-name")) closePopover();
+    if (!event.target.closest("#popover, .chip, .card-name, #tour")) closePopover();
   });
   $("tabs").addEventListener("click", (event) => {
     if (event.target.value) showTab(event.target.value);
   });
-  const help = (open) => {
-    $("help").hidden = !open;
-    $("help-button").setAttribute("aria-expanded", String(open));
-  };
-  $("legend").append(...legend().childNodes);
-  $("legend").className = "legend";
+  $("legend").append(...legendList().childNodes);
   $("help-button").addEventListener("click", () => help(true));
   $("help-close").addEventListener("click", () => help(false));
   $("help").addEventListener("click", (event) => {
@@ -1840,11 +1520,13 @@ function setUp() {
     }, 120);
   });
   document.addEventListener("keydown", (event) => {
-    if (event.target.closest("input, select, textarea") || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.target.closest("input, select, textarea") || event.metaKey || event.ctrlKey) return;
+    if (event.altKey || tourActive()) return;
     if (event.key === "Escape") {
       closeMenus();
       closePopover();
       help(false);
+      closeSettings();
       if (view.selected !== null) select(null);
     } else if (event.key === "ArrowRight" || event.key === "n") {
       event.preventDefault();
@@ -1864,8 +1546,10 @@ function setUp() {
     }
   });
   renderScenarios();
+  setUpSettings();
+  setUpTour();
   layout();
   load();
 }
 
-setUp();
+document.addEventListener("DOMContentLoaded", setUp);
