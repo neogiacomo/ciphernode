@@ -24,6 +24,7 @@
     <script defer src="workspace.js"></script>
     <script defer src="guide.js"></script>
     <script defer src="book.js"></script>
+    <script defer src="snippets.js"></script>
     <script defer src="markdown.js"></script>
     <script defer src="explorer.js"></script>
   </head>
@@ -152,5 +153,21 @@
         </article>
       </div>
     </main>
+
+    <aside id="code-panel" class="code-panel" aria-labelledby="code-title" hidden>
+      <header class="code-head">
+        <div class="code-bar">
+          <span class="eyebrow">Source</span>
+          <a id="code-github" class="source-link" target="_blank" rel="noopener">GitHub ↗</a>
+          <button id="code-close" class="code-close" type="button" aria-label="Close the source">
+            ×
+          </button>
+        </div>
+        <h2 id="code-title" tabindex="-1"></h2>
+        <p id="code-where" class="code-where"></p>
+      </header>
+      <pre id="code-view" class="code-view" tabindex="0"><code id="code-body"></code></pre>
+      <button id="code-more" class="code-more" type="button" hidden></button>
+    </aside>
   </body>
 </html>

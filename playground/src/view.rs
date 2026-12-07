@@ -76,16 +76,24 @@ const DKG_STOPS: Option<Link> = link(
 );
 const AUTHORITY: Option<Link> = link(
     "09-decryption",
-    "authority-comes-from-the-chain",
-    "9 · Authority comes from the chain",
+    "one-chain-fact-is-the-authority",
+    "9 · One chain fact is the authority",
 );
 const CIPHERTEXT: Option<Link> = link(
     "09-decryption",
-    "the-ciphertext-is-fetched-not-read-from-a-log",
-    "9 · The ciphertext is fetched",
+    "the-ciphertext-is-an-effect",
+    "9 · The ciphertext is an effect",
 );
-const DECRYPTION_SHARES: Option<Link> = link("09-decryption", "shares", "9 · Shares");
-const PLAINTEXT: Option<Link> = link("09-decryption", "the-plaintext", "9 · The plaintext");
+const DECRYPTION_SHARES: Option<Link> = link(
+    "09-decryption",
+    "any-member-can-aggregate",
+    "9 · Any member can aggregate",
+);
+const AGGREGATION: Option<Link> = link(
+    "09-decryption",
+    "what-the-aggregator-checks",
+    "9 · What the aggregator checks",
+);
 const FAULT: Option<Link> = link(
     "10-accusations",
     "what-counts-as-a-fault",
@@ -400,12 +408,11 @@ fn job_result(result: &WorkResult, names: &Names) -> (String, String, Option<Lin
                     "this node's decryption share, with C6".into(),
                     DECRYPTION_SHARES,
                 ),
-                DecryptionWorkResult::SharesChecked { member, verdict } => (
-                    checked(member, "decryption share", verdict),
-                    DECRYPTION_SHARES,
-                ),
+                DecryptionWorkResult::SharesChecked { member, verdict } => {
+                    (checked(member, "decryption share", verdict), AGGREGATION)
+                }
                 DecryptionWorkResult::PlaintextMade(_) => {
-                    ("combined T + 1 shares, with C7".into(), PLAINTEXT)
+                    ("combined T + 1 shares, with C7".into(), AGGREGATION)
                 }
             };
             (name, detail, link)
@@ -465,11 +472,12 @@ fn work(work: &Work, names: &Names) -> (String, String, Option<Link>) {
                 ),
                 DecryptionWork::CheckShares { member, .. } => (
                     format!("check {} decryption share", about(member)),
-                    DECRYPTION_SHARES,
+                    AGGREGATION,
                 ),
-                DecryptionWork::AggregatePlaintext { .. } => {
-                    ("combine T + 1 shares into the plaintext".into(), PLAINTEXT)
-                }
+                DecryptionWork::AggregatePlaintext { .. } => (
+                    "combine T + 1 shares into the plaintext".into(),
+                    AGGREGATION,
+                ),
             };
             (name, detail, link)
         }
@@ -493,7 +501,7 @@ pub fn transaction(transaction: &Transaction, names: &Names) -> (String, String,
             ),
             DKG_COMMITTEE_KEY,
         ),
-        Transaction::PublishPlaintext(_) => ("plaintext and proof".into(), PLAINTEXT),
+        Transaction::PublishPlaintext(_) => ("plaintext and proof".into(), AGGREGATION),
         Transaction::MarkFailed => ("the stage stalled past its deadline".into(), TURNS),
         Transaction::SettleFailure => ("refund the requester, pay honest members".into(), TURNS),
         Transaction::ProposeSlash {

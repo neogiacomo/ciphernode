@@ -1,16 +1,39 @@
-"""Refresh the static explorer's Cargo metadata and its copy of the book."""
+"""Refresh the static explorer's Cargo metadata, its copy of the book, and the code the book links to."""
 
 import argparse
 import json
 import re
 import subprocess
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUTPUT = HERE / "workspace.js"
 BOOK = HERE / "book.js"
+SNIPPETS = HERE / "snippets.js"
+
+# A link to a whole file shows the file if it is at most this long. A longer file is better browsed
+# on GitHub, and would make every reader download it.
+WHOLE_FILE_LINES = 300
+SHOWN_AS_CODE = {".rs", ".toml", ".yml", ".yaml", ".sh"}
+
+LINK = re.compile(r"\[((?:[^[\]]|\[[^\]]*\])+)\]\(([^)\s]+)\)")
+DEFINITION = re.compile(r"^\s{0,3}\[([^\]]+)\]:\s*(\S*)\s*$")
+LINE_ANCHOR = re.compile(r"L(\d+)(?:-L(\d+))?")
+# Words that open an item. A field or a variant has none of them, and ends at its comma.
+ITEM_KEYWORD = re.compile(r"\b(fn|impl|struct|enum|trait|mod|const|static|type|union|macro_rules)\b")
+CHAR_LITERAL = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'])'")
+RAW_STRING = re.compile(r"b?r(#*)\"")
+# A book link that starts one of the playground's scenarios, which its page defines.
+SCENARIO_LINK = re.compile(r"http://127\.0\.0\.1:4747/#scenario/([\w-]+)")
+PLAYGROUND_PAGE = ROOT / "playground/web/app.js"
+GUIDE = HERE / "guide.js"
+# The playground's links to a section of the book: `link("08-dkg", "2-shares", …)` in its view of
+# the protocol, and `["08-dkg", "2-shares", …]` in its page.
+SECTION_LINK = re.compile(r'(?:link\(|\[)\s*"(readme|\d\d-[\w-]+|appendix-[\w-]+)",\s*"([\w-]+)",')
+SECTION_LINKERS = [ROOT / "playground/src/view.rs", PLAYGROUND_PAGE]
 
 
 def workspace_crates():
@@ -72,6 +95,206 @@ def book_pages():
     return pages
 
 
+def book_links():
+    """Every link in the book as (page, label, target), from inline links and reference definitions,
+    outside fenced code."""
+    for path in sorted((ROOT / "docs/book").glob("*.md")):
+        prose, fenced = [], False
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.lstrip().startswith("```"):
+                fenced = not fenced
+            prose.append("" if fenced or line.lstrip().startswith("```") else line)
+        for i, line in enumerate(prose):
+            definition = DEFINITION.match(line)
+            if not definition:
+                continue
+            label, target = definition.groups()
+            # A long target can wrap onto the next, indented line.
+            if not target and i + 1 < len(prose) and re.fullmatch(r"\s+\S+\s*", prose[i + 1]):
+                target = prose[i + 1].strip()
+            if target:
+                yield path.name, label, target
+        for label, target in LINK.findall("\n".join(prose)):
+            yield path.name, " ".join(label.split()), target
+
+
+def repository_target(target):
+    """A link's file in this repository and its fragment. None for a page of the book or another site."""
+    url = urlsplit(target)
+    if url.scheme or url.netloc or not url.path:
+        return None
+    path = (ROOT / "docs/book" / unquote(url.path)).resolve()
+    if not path.is_relative_to(ROOT) or path.is_relative_to(ROOT / "docs/book"):
+        return None
+    return path, url.fragment
+
+
+def symbol(label):
+    """The name a code label promises on its line: [`Node::rank`] promises `rank`. None for prose."""
+    code = re.fullmatch(r"`([^`]+)`", label.strip())
+    if not code:
+        return None
+    name = re.sub(r"[<(!].*$", "", code[1].split("::")[-1]).strip()
+    return name if re.fullmatch(r"[A-Za-z_]\w*", name) else None
+
+
+def item_end(lines, first):
+    """The last line of the Rust item that starts on line `first`: its closing brace, or the `;` that
+    ends it. A field or a variant ends at its comma. Strings, characters and comments are skipped."""
+    head = re.sub(r"\bpub\s*\([^)]*\)", "pub", lines[first])
+    is_item = ITEM_KEYWORD.search(re.split(r"[{(]", head)[0])
+    depth, opened, closing, block = 0, False, None, 0
+    for end in range(first, min(len(lines), first + 800)):
+        line, k, last = lines[end], 0, ""
+        while k < len(line):
+            if block:
+                if line.startswith("*/", k):
+                    block, k = block - 1, k + 2
+                elif line.startswith("/*", k):
+                    block, k = block + 1, k + 2
+                else:
+                    k += 1
+            elif closing:
+                if line.startswith(closing, k):
+                    k += len(closing)
+                    closing = None
+                    last = '"'
+                elif line[k] == "\\" and closing == '"':
+                    k += 2
+                else:
+                    k += 1
+            elif line.startswith("//", k):
+                break
+            elif line.startswith("/*", k):
+                block, k = 1, k + 2
+            elif (raw := RAW_STRING.match(line, k)) and not re.match(r"\w", line[k - 1 : k]):
+                closing, k = '"' + raw[1], raw.end()
+            elif line[k] == '"':
+                closing, k = '"', k + 1
+            elif line[k] == "'":
+                literal = CHAR_LITERAL.match(line, k)
+                k = literal.end() if literal else k + 1
+                last = "'"
+            else:
+                char = line[k]
+                if char in "{[(":
+                    depth += 1
+                    opened |= char == "{"
+                elif char in "}])":
+                    depth -= 1
+                if not char.isspace():
+                    last = char
+                k += 1
+        if opened and depth <= 0:
+            return end
+        if not opened and depth == 0 and (last == ";" or (last == "," and not is_item)):
+            return end
+    return min(len(lines), first + 800) - 1
+
+
+def code_snippets():
+    """The code each link from the book into this repository shows beside the text: the item on a
+    linked line, with its doc comments and attributes, or a whole short file. Also every link that no
+    longer points at what it names."""
+    found, stale = {}, []
+    for page, label, target in book_links():
+        resolved = repository_target(target)
+        if not resolved:
+            continue
+        path, fragment = resolved
+        if not path.exists():
+            stale.append(f"{page}: {target} does not exist")
+            continue
+        anchor = LINE_ANCHOR.fullmatch(fragment)
+        if path.is_dir() or (fragment and not anchor) or path.suffix not in SHOWN_AS_CODE:
+            continue
+        key = path.relative_to(ROOT).as_posix() + (f"#{fragment}" if fragment else "")
+        lines = path.read_text(encoding="utf-8").splitlines()
+        if not anchor:
+            if len(lines) <= WHOLE_FILE_LINES:
+                found[key] = {"start": 1, "text": "\n".join(lines)}
+            continue
+        first = int(anchor[1]) - 1
+        name = symbol(label)
+        if first >= len(lines) or (name and not re.search(rf"\b{name}\b", lines[first])):
+            line = lines[first].strip() if first < len(lines) else "past the end of the file"
+            stale.append(f"{page}: [{label}] points to {key}, which is not `{name}`: {line}")
+            continue
+        start = first
+        while start > 0 and re.match(r"\s*(///|#!?\[)", lines[start - 1]):
+            start -= 1
+        end = int(anchor[2]) - 1 if anchor[2] else item_end(lines, first)
+        item = lines[start : end + 1]
+        # A method keeps its line numbers but not the indentation of its impl block.
+        indent = min((len(line) - len(line.lstrip()) for line in item if line.strip()), default=0)
+        text = "\n".join(line[indent:] for line in item)
+        found[key] = {"start": start + 1, "anchor": first + 1, "text": text}
+    return dict(sorted(found.items(), key=lambda entry: snippet_order(entry[0]))), stale
+
+
+def missing_scenarios():
+    """Every book link to a playground scenario that the playground's page does not define."""
+    source = PLAYGROUND_PAGE.read_text(encoding="utf-8")
+    listing = re.search(r"^const SCENARIOS = \[(.*?)^\];", source, re.S | re.M)
+    known = set(re.findall(r'^\s*id: "([\w-]+)",', listing[1], re.M)) if listing else set()
+    page = PLAYGROUND_PAGE.relative_to(ROOT)
+    return [
+        f"{name}: [{label}] starts the scenario `{link[1]}`, which {page} does not define"
+        for name, label, target in book_links()
+        if (link := SCENARIO_LINK.fullmatch(target)) and link[1] not in known
+    ]
+
+
+def section_anchors(text):
+    """The anchors the explorer gives a page's headings, GitHub's way: lower case, punctuation
+    dropped, spaces as hyphens, and a repeated heading numbered."""
+    anchors, seen, fenced = set(), {}, False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        heading = None if fenced else re.match(r"#{1,6}\s+(.*)$", line)
+        if not heading:
+            continue
+        words = re.sub(r"\[([^\]]*)\](\([^)]*\)|\[[^\]]*\])?", r"\1", heading[1])
+        words = re.sub(r"(?<!\w)_(.+?)_(?!\w)", r"\1", words.replace("`", "").replace("**", ""))
+        base = re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", words.strip().lower()))
+        anchors.add(f"{base}-{seen[base]}" if seen.get(base) else base)
+        seen[base] = seen.get(base, 0) + 1
+    return anchors
+
+
+def missing_sections():
+    """Every link from the playground or the explorer's guide to a chapter or section of the book
+    that the book does not have."""
+    pages = {page: section_anchors(item["text"]) for page, item in book_pages().items()}
+    chapters = {number: Path(item["source"]).stem.lower() for number, item in book_chapters().items()}
+    problems = []
+    for source in SECTION_LINKERS:
+        for page, section in SECTION_LINK.findall(source.read_text(encoding="utf-8")):
+            if section not in pages.get(page, set()):
+                where = source.relative_to(ROOT)
+                problems.append(f"{where}: {page}#{section} is not a section of the book")
+    guide = GUIDE.read_text(encoding="utf-8")
+    for number in re.findall(r'\["[^"]+", (\d+)\]', guide):
+        if number not in chapters:
+            problems.append(f"docs/explorer/guide.js: a crate names chapter {number}, which is gone")
+    for name, body in re.findall(r"^  (\w+): \{(.*?)^  \},", guide, re.S | re.M):
+        number = re.search(r"chapter: (\d+)", body)[1]
+        section = re.search(r'section: "([\w-]+)"', body)
+        if number not in chapters:
+            problems.append(f"docs/explorer/guide.js: {name} names chapter {number}, which is gone")
+        elif section and section[1] not in pages[chapters[number]]:
+            problems.append(f"docs/explorer/guide.js: {name} names {section[1]}, not a section of chapter {number}")
+    return problems
+
+
+def snippet_order(key):
+    """By file, then by line, so a diff of snippets.js follows the files."""
+    path, _, fragment = key.partition("#")
+    anchor = LINE_ANCHOR.fullmatch(fragment)
+    return path, int(anchor[1]) if anchor else 0
+
+
 def script(name, comment, data):
     return f"// Generated by generate.py from {comment}.\nconst {name} = " + json.dumps(
         data, ensure_ascii=False, indent=2
@@ -82,10 +305,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="report stale data without writing")
     args = parser.parse_args()
+    snippets, stale = code_snippets()
+    stale += missing_scenarios() + missing_sections()
+    if stale:
+        parser.exit(1, "Links that no longer point at what they name:\n" + "\n".join(stale) + "\n")
     workspace = {"crates": workspace_crates(), "chapters": book_chapters()}
     outputs = {
         OUTPUT: script("workspace", "Cargo and docs/book/", workspace),
         BOOK: script("book", "docs/book/", book_pages()),
+        SNIPPETS: script("snippets", "the code docs/book/ links to", snippets),
     }
     if args.check:
         stale = [p.name for p, s in outputs.items() if not p.exists() or p.read_text("utf-8") != s]

@@ -71,21 +71,23 @@ late, cut it off from the network, or change its tickets for the next request.
 The network and the timing apply at once to what is sent from then on. The rest is kept in the
 browser.
 
-**Scenarios ▴** sets up a scenario and pauses:
+**Scenarios ▴** sets up a scenario and pauses. So does a link to `/#scenario/<id>`, and every such
+link opens in the same playground tab. The book's See it run sections use them;
+`docs/explorer/generate.py` fails if the book names an id that `web/app.js` does not define.
 
-| Scenario                          | What it shows                                                       | Book   |
-| --------------------------------- | ------------------------------------------------------------------- | ------ |
-| A quiet E3                        | Selection, the eight DKG steps and decryption, as Appendix E        | 6–9, E |
-| Crash the aggregator              | Replay, results that die with the process, the catch-up             | 4      |
-| A dealer cheats                   | A failing C2a proof, the accusation, the votes, the slash           | 10     |
-| The key publisher's writer stalls | The outbox holds its call; the next member takes over               | 8, 9   |
-| A member is down through the DKG  | Lost gossip, a roster without it, its catch-up                      | 7, 8   |
-| The network splits                | A member that runs but cannot reach the others; a roster without it | 7, 8   |
-| An operator drains                | No ticket from a draining operator; another takes its seat          | 6      |
-| Slow proofs                       | Proofs that take minutes, and a DKG that stretches over its window  | 8      |
-| The requester never computes      | Failure in turns, settlement, and every node letting the E3 go      | 11     |
-| A lossy Micro committee           | Re-sends that make up for lost and duplicated messages              | 7      |
-| A Small committee                 | 19 of 22 operators, a roster of 14 dealers, 10 shares to decrypt    | 1, 8   |
+| Scenario                          | Link               | What it shows                                                       | Book          |
+| --------------------------------- | ------------------ | ------------------------------------------------------------------- | ------------- |
+| A quiet E3                        | `quiet`            | Selection, the eight DKG steps and decryption, as Appendix E        | 3, 6, 8, 9, E |
+| Crash the aggregator              | `aggregator-crash` | Replay, results that die with the process, the catch-up             | 4, 12         |
+| A dealer cheats                   | `dealer-cheats`    | A failing C2a proof, the accusation, the votes, the slash           | 10, 15        |
+| The key publisher's writer stalls | `writer-stalls`    | The outbox holds its call; the next member takes over               | 8, 13         |
+| A member is down through the DKG  | `member-down`      | Lost gossip, a roster without it, its catch-up                      | 7, 8          |
+| The network splits                | `network-split`    | A member that runs but cannot reach the others; a roster without it | 7, 14         |
+| An operator drains                | `operator-drains`  | No ticket from a draining operator; another takes its seat          | 6, 16         |
+| Slow proofs                       | `slow-proofs`      | Proofs that take minutes, and a DKG that stretches over its window  | 8, 15         |
+| The requester never computes      | `no-ciphertext`    | Failure in turns, settlement, and every node letting the E3 go      | 11            |
+| A lossy Micro committee           | `lossy-micro`      | Re-sends that make up for lost and duplicated messages              | 7, 17         |
+| A Small committee                 | `small-committee`  | 19 of 22 operators, a roster of 14 dealers, 10 shares to decrypt    | 8             |
 
 ## What is real
 

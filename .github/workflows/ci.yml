@@ -46,3 +46,5 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # The explorer's copies of the crate graph, the book, and the code the book links to.
+      - run: python3 docs/explorer/generate.py --check

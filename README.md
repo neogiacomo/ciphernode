@@ -9,8 +9,9 @@ Start with the design decisions:
 
 For a guided reading, see the [Ciphernode v2 book](docs/book/README.md). To explore the crates and
 protocol concepts visually, open [`docs/explorer/index.html`](docs/explorer/index.html) in a browser
-from your checkout. The map works without a server or build. After changing manifests or chapters,
-refresh its data with `python3 docs/explorer/generate.py`.
+from your checkout. The map works without a server or build, and in the book it shows the code a
+link points at beside the text. After changing manifests, chapters or code that the book links to,
+refresh its data with `python3 docs/explorer/generate.py`; CI checks that it is current.
 
 ## Crates
 

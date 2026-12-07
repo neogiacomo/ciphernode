@@ -24,7 +24,7 @@ decision in full, search the log for its number, for example `**D44.`
 | D16 | Accepting a roster fixes it                                                               | [8](08-dkg.md)                                                        |
 | D17 | Proof bytes are blobs                                                                     | [5](05-blobs.md)                                                      |
 | D18 | Decryption takes its authority from the chain                                             | [9](09-decryption.md)                                                 |
-| D19 | One re-send rule for every message a node sends                                           | [7](07-messages.md)                                                   |
+| D19 | One re-send rule for every message a node sends                                           | [7](07-messages.md), [9](09-decryption.md)                            |
 | D20 | Selection reads the node's own registry history                                           | [6](06-selection.md)                                                  |
 | D21 | No history sync                                                                           | [7](07-messages.md)                                                   |
 | D22 | Blobs travel from their publisher, not through DHT records                                | [5](05-blobs.md), [7](07-messages.md), [14](14-network.md)            |
@@ -33,7 +33,7 @@ decision in full, search the log for its number, for example `**D44.`
 | D25 | The node refreshes its operator in each owner capacity window                             | [16](16-operating.md)                                                 |
 | D26 | A data directory says what it is                                                          | [4](04-durability.md), [16](16-operating.md)                          |
 | D27 | Jobs prove with the circuits directly, and a check binds what it received to the proof    | [9](09-decryption.md), [10](10-accusations.md), [15](15-jobs.md)      |
-| D28 | An accusation carries the failing proof; H votes are the quorum for a slash proposal      | [10](10-accusations.md)                                               |
+| D28 | An accusation carries the failing proof; H votes are the quorum for a slash proposal      | [9](09-decryption.md), [10](10-accusations.md)                        |
 | D29 | `interfold start` runs this node, from the operator's configuration and keys              | [16](16-operating.md)                                                 |
 | D30 | The reader waits for the RPC node to announce logs, and the wallet sends over HTTP        | [13](13-chain.md)                                                     |
 | D31 | H votes against a member move aggregation off it before the chain does                    | [8](08-dkg.md), [10](10-accusations.md)                               |
