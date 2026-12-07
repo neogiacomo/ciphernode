@@ -6,8 +6,9 @@
 
 //! The contracts, as the playground models them: the registry ranks tickets and takes the first
 //! key, the Interfold contract takes the first plaintext and fails a stalled stage, and the
-//! slashing manager expels a member that H members vote against. Like the simulator's model, it
-//! does not validate Solidity, proofs or signatures.
+//! slashing manager expels a member that H members vote against, while their votes' window lasts
+//! and until governance releases the E3. Like the simulator's model, it does not validate
+//! Solidity, proofs or signatures.
 
 use crate::settings::Terms;
 use alloy_primitives::{Address, U256};
@@ -210,6 +211,12 @@ impl Contracts {
                 }
                 let score = ticket_score(sender, *ticket, e3, seed);
                 request.tickets.insert(sender, (*ticket, score));
+                // With N tickets in, the committee can form until the DKG window ends: the
+                // contract fails the request for its formation only after that.
+                if request.tickets.len() >= request.size().values().n {
+                    let deadline = request.committee_deadline + request.terms.dkg;
+                    request.timeout = (deadline, FailureReason::CommitteeFormationTimeout);
+                }
                 return Ok(Vec::new());
             }
             Transaction::FinalizeCommittee => {
@@ -236,6 +243,9 @@ impl Contracts {
                         e3,
                         reason: FailureReason::InsufficientCommitteeMembers,
                     }]);
+                }
+                if now > request.committee_deadline + request.terms.dkg {
+                    return Err("after the DKG deadline");
                 }
                 let mut members: Vec<Address> = ranked[..n].iter().map(|(_, a)| *a).collect();
                 members.sort();
@@ -336,6 +346,14 @@ impl Contracts {
                 ChainFact::FailureSettled { e3 }
             }
             Transaction::ProposeSlash { accused, votes, .. } => {
+                // Governance's release deletes the E3 from the slashing manager.
+                if request.released {
+                    return Err("already released");
+                }
+                // The votes sign one window, which the contract checks as the call lands.
+                if votes.iter().any(|signed| now > signed.vote.deadline) {
+                    return Err("after the votes' deadline");
+                }
                 let quorum = request.size().values().h;
                 if votes.len() < quorum {
                     return Err("fewer than H votes");

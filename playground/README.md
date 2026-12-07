@@ -121,10 +121,12 @@ Minimum committee and seed 7. A test checks that the aggregator's steps match th
 the key's publication, second for second.
 
 The contract model counts deadlines from each request's terms. By default, tickets close 99 s after
-the request. The DKG deadline is the ticket deadline plus a 10,000 s window. The requester computes
-for 300 s once the key is published, and has an hour to publish the ciphertext. The committee then
-has an hour to publish the plaintext. Every proof, check, fetch, gossip message and call takes a
-second. **Settings** changes all of these.
+the request. The DKG deadline is the ticket deadline plus a 10,000 s window. Once N tickets are in,
+the committee can form until then, and a request fails for its formation only after it, as the
+contract has it. Votes to slash count until their window ends, and not once governance has released
+the E3. The requester computes for 300 s once the key is published, and has an hour to publish the
+ciphertext. The committee then has an hour to publish the plaintext. Every proof, check, fetch,
+gossip message and call takes a second. **Settings** changes all of these.
 
 ## Saving and sharing a run
 

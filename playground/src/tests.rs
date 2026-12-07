@@ -8,10 +8,18 @@
 //! the page offers, each still ending the E3 everywhere.
 
 use crate::{
+    contracts::Contracts,
     settings::{Link, Network, Setup, Size, Span, Terms, Timing},
     world::{Body, Move, Recipe, TxView, Until, World},
 };
-use e3_protocol::{node::Stage, testing::e3, UnixSecs};
+use alloy_primitives::{Address, Bytes, B256};
+use e3_protocol::{
+    accusation::{SignedVote, Vote},
+    node::{Stage, Transaction},
+    proof::ProofType,
+    testing::{address, e3, proof},
+    UnixSecs,
+};
 
 fn world(setup: Setup) -> World {
     World::new(setup, 1)
@@ -914,4 +922,65 @@ fn a_member_outside_the_roster_collects_shares_once_it_has_the_ciphertext() {
         label(&world).as_deref(),
         Some("9 · no key: collecting shares")
     );
+}
+
+#[test]
+fn a_full_committee_waits_its_dkg_window_for_a_mark_made_before_the_seed() {
+    let mut world = world(Setup::default());
+    // Op 4, first in turn, reads the chain 98 s late: it marks the E3 failed at the ticket
+    // deadline, before it reads the seed, while the others' N tickets are in.
+    world
+        .make(Move::Lag {
+            operator: 4,
+            secs: 98,
+        })
+        .expect("a lag");
+    stage(&mut world, "CommitteeFinalized");
+    let mark = call(&world, "MarkFailed");
+    assert!(!mark.accepted);
+    assert_eq!(mark.reason, Some("the stage's deadline has not passed"));
+    ended(&mut world);
+    assert_eq!(world.stage(1), Some(Stage::Complete));
+}
+
+/// A proposal to slash `accused`, with the H votes of a Minimum committee, whose window ends at
+/// `deadline`.
+fn slash(accused: Address, deadline: UnixSecs) -> Transaction {
+    let vote = |voter: u64| SignedVote {
+        vote: Vote {
+            e3: e3(1),
+            accusation_id: B256::ZERO,
+            voter: address(voter),
+            data_hash: B256::ZERO,
+            issued_at: 110,
+            deadline,
+        },
+        signature: Bytes::new(),
+    };
+    Transaction::ProposeSlash {
+        manager: Address::ZERO,
+        accused,
+        proof_type: ProofType::C0PkBfv,
+        proof: proof(1),
+        votes: vec![vote(1), vote(2)],
+    }
+}
+
+#[test]
+fn a_slash_counts_its_votes_until_their_deadline_and_not_after() {
+    for (at, refusal) in [(3_710, None), (3_711, Some("after the votes' deadline"))] {
+        let mut contracts = Contracts::default();
+        contracts.request(e3(1), Terms::default(), 1);
+        let landed = contracts.execute(address(4), e3(1), &slash(address(3), 3_710), at);
+        assert_eq!(landed.err(), refusal, "landing at {at}");
+    }
+}
+
+#[test]
+fn a_slash_after_the_release_is_refused() {
+    let mut contracts = Contracts::default();
+    contracts.request(e3(1), Terms::default(), 1);
+    contracts.release(e3(1)).expect("a release");
+    let landed = contracts.execute(address(4), e3(1), &slash(address(3), 3_710), 200);
+    assert_eq!(landed.err(), Some("already released"));
 }
