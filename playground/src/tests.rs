@@ -145,8 +145,32 @@ fn a_crashed_node_rebuilds_the_state_it_stopped_in_and_the_e3_still_ends() {
             })
             .expect("a restart");
         assert_eq!(restart.matches, Some(true), "crash at {at}");
+        let start = world.events().len();
         ended(&mut world);
         assert_eq!(world.stage(1), Some(Stage::Complete), "crash at {at}");
+        if at == 112 {
+            // Op 4 crashed while it folded its proofs. Its catch-up runs the fold again, and the
+            // result comes back to op 4: the others' work alone did not end the E3.
+            let owed = world.events()[start..]
+                .iter()
+                .find_map(|event| match &event.body {
+                    Body::CaughtUp { owed, .. } if event.lane == 4 => Some(owed.clone()),
+                    _ => None,
+                })
+                .expect("op 4 caught up");
+            let fold = owed
+                .iter()
+                .find(|effect| effect.label.name == "FoldProofs")
+                .expect("the fold, still owed");
+            assert!(!fold.items.is_empty());
+            for item in &fold.items {
+                let back = world
+                    .events()
+                    .iter()
+                    .find(|event| event.item == Some(*item));
+                assert_eq!(back.map(|event| event.lane), Some(4), "item {item}");
+            }
+        }
     }
 }
 
@@ -512,21 +536,27 @@ fn a_recipe_with_a_bad_change_names_it() {
     );
 }
 
+/// Delivers one thing at a time until `found` finds what a test waits for. Each step must deliver
+/// something: a world that runs dry fails the test, as one that takes too long does.
+fn step_until<T>(world: &mut World, what: &str, mut found: impl FnMut(&World) -> Option<T>) -> T {
+    for _ in 0..5_000 {
+        if let Some(found) = found(world) {
+            return found;
+        }
+        let made = world.make(Move::Steps { count: 1 }).expect("a step");
+        let delivered = made.ran.map_or(0, |ran| ran.steps);
+        assert_eq!(delivered, 1, "the world ran dry before {what}");
+    }
+    panic!("no {what} after 5,000 steps");
+}
+
 /// The first item in flight whose actions `wanted` picks, stepping until there is one.
 fn in_flight(world: &mut World, wanted: impl Fn(&[&str]) -> bool) -> u64 {
-    for _ in 0..2_000 {
-        let found = world
-            .state(0)
-            .flights
-            .iter()
-            .find(|f| wanted(&f.actions))
-            .map(|f| f.id);
-        if let Some(id) = found {
-            return id;
-        }
-        world.make(Move::Steps { count: 1 }).expect("a step");
-    }
-    panic!("nothing of the kind came in flight");
+    step_until(world, "item of the kind in flight", |world| {
+        let state = world.state(0);
+        let found = state.flights.iter().find(|f| wanted(&f.actions));
+        found.map(|f| f.id)
+    })
 }
 
 #[test]
@@ -641,19 +671,22 @@ fn call<'a>(world: &'a World, name: &str) -> &'a TxView {
 
 /// The call named `name` in flight, stepping until there is one.
 fn call_in_flight(world: &mut World, name: &str) -> u64 {
-    for _ in 0..2_000 {
+    step_until(world, &format!("{name} call in flight"), |world| {
         let state = world.state(0);
         let call = state
             .flights
             .iter()
             .find(|f| f.kind == "tx" && f.name == name);
-        if let Some(id) = call.map(|flight| flight.id) {
-            return id;
-        }
-        drop(state);
-        world.make(Move::Steps { count: 1 }).expect("a step");
-    }
-    panic!("no {name} call came in flight");
+        call.map(|flight| flight.id)
+    })
+}
+
+/// Steps until the item `item` has landed.
+fn landed(world: &mut World, item: u64) {
+    step_until(world, "the item landing", |world| {
+        let state = world.state(0);
+        (!state.flights.iter().any(|flight| flight.id == item)).then_some(())
+    });
 }
 
 #[test]
@@ -723,15 +756,11 @@ fn an_e3_has_not_ended_while_a_node_has_yet_to_read_it() {
 #[test]
 fn gossip_in_flight_across_a_new_split_is_lost() {
     let mut world = world(Setup::default());
-    let (item, to) = loop {
+    let (item, to) = step_until(&mut world, "gossip in flight", |world| {
         let state = world.state(0);
         let gossip = state.flights.iter().find(|flight| flight.kind == "gossip");
-        if let Some(flight) = gossip {
-            break (flight.id, flight.lane);
-        }
-        drop(state);
-        world.make(Move::Steps { count: 1 }).expect("a step");
-    };
+        gossip.map(|flight| (flight.id, flight.lane))
+    });
     // Cut its recipient off before it lands.
     let split = Network {
         links: vec![Link {
@@ -744,14 +773,7 @@ fn gossip_in_flight_across_a_new_split_is_lost() {
     world
         .make(Move::Network { network: split })
         .expect("a split");
-    while world
-        .state(0)
-        .flights
-        .iter()
-        .any(|flight| flight.id == item)
-    {
-        world.make(Move::Steps { count: 1 }).expect("a step");
-    }
+    landed(&mut world, item);
     let landed = world
         .events()
         .iter()
@@ -776,10 +798,7 @@ fn a_delayed_timer_keeps_its_time_while_its_deadline_holds() {
             .find(|f| f.kind == "tick" && f.lane == 4);
         tick.map(|flight| (flight.id, flight.due))
     };
-    while timer(&world).is_none() {
-        world.make(Move::Steps { count: 1 }).expect("a step");
-    }
-    let (tick, due) = timer(&world).expect("op 4's timer");
+    let (tick, due) = step_until(&mut world, "op 4's timer", &timer);
     world.act(tick, "delay", 60).expect("a delay");
     // Op 4's drain setting reaches it, and leaves its deadline as it was.
     world
@@ -795,9 +814,9 @@ fn a_delayed_timer_keeps_its_time_while_its_deadline_holds() {
             .iter()
             .any(|f| f.kind == "setting" && f.lane == 4)
     };
-    while setting(&world) {
-        world.make(Move::Steps { count: 1 }).expect("a step");
-    }
+    step_until(&mut world, "op 4's drain setting landing", |world| {
+        (!setting(world)).then_some(())
+    });
     assert_eq!(timer(&world).map(|(_, due)| due), Some(due + 60));
 }
 
@@ -885,17 +904,12 @@ fn a_member_outside_the_roster_collects_shares_once_it_has_the_ciphertext() {
         flight.map(|flight| flight.id)
     };
     // Its node reads the ciphertext's publication, and fetches its bytes: they are on their way.
-    while fetch(&world).is_none() {
-        world.make(Move::Steps { count: 1 }).expect("a step");
-    }
-    let item = fetch(&world).expect("the fetch");
+    let item = step_until(&mut world, "the ciphertext's fetch", &fetch);
     assert_eq!(
         label(&world).as_deref(),
         Some("9 · waiting for the ciphertext")
     );
-    while world.state(0).flights.iter().any(|f| f.id == item) {
-        world.make(Move::Steps { count: 1 }).expect("a step");
-    }
+    landed(&mut world, item);
     assert_eq!(
         label(&world).as_deref(),
         Some("9 · no key: collecting shares")

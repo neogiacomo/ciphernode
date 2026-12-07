@@ -16,6 +16,12 @@ pub struct Playground {
     world: World,
 }
 
+impl Default for Playground {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[wasm_bindgen]
 impl Playground {
     /// A new world, as the server starts with.

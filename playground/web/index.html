@@ -65,9 +65,13 @@
 
       <aside id="inspector" class="inspector" aria-label="Inspector">
         <nav id="tabs" class="segmented tabs" role="tablist">
-          <button type="button" role="tab" value="step">Step</button>
-          <button type="button" role="tab" value="e3">E3</button>
-          <button type="button" role="tab" value="flight">In flight</button>
+          <button id="tab-step" type="button" role="tab" value="step" aria-controls="panel">
+            Step
+          </button>
+          <button id="tab-e3" type="button" role="tab" value="e3" aria-controls="panel">E3</button>
+          <button id="tab-flight" type="button" role="tab" value="flight" aria-controls="panel">
+            In flight
+          </button>
         </nav>
         <div id="panel" class="panel" role="tabpanel"></div>
       </aside>
@@ -206,11 +210,51 @@
         <button id="settings-close" class="btn" type="button">Close</button>
       </header>
       <nav id="settings-tabs" class="segmented tabs" role="tablist">
-        <button type="button" role="tab" value="network">Network</button>
-        <button type="button" role="tab" value="timing">Timing</button>
-        <button type="button" role="tab" value="terms">E3 terms</button>
-        <button type="button" role="tab" value="world">World</button>
-        <button type="button" role="tab" value="view">View</button>
+        <button
+          id="settings-tab-network"
+          type="button"
+          role="tab"
+          value="network"
+          aria-controls="settings-panel"
+        >
+          Network
+        </button>
+        <button
+          id="settings-tab-timing"
+          type="button"
+          role="tab"
+          value="timing"
+          aria-controls="settings-panel"
+        >
+          Timing
+        </button>
+        <button
+          id="settings-tab-terms"
+          type="button"
+          role="tab"
+          value="terms"
+          aria-controls="settings-panel"
+        >
+          E3 terms
+        </button>
+        <button
+          id="settings-tab-world"
+          type="button"
+          role="tab"
+          value="world"
+          aria-controls="settings-panel"
+        >
+          World
+        </button>
+        <button
+          id="settings-tab-view"
+          type="button"
+          role="tab"
+          value="view"
+          aria-controls="settings-panel"
+        >
+          View
+        </button>
       </nav>
       <div id="settings-panel" class="drawer-panel" role="tabpanel"></div>
     </aside>

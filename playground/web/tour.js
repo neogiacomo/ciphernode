@@ -5,7 +5,8 @@
 // part runs the world to each phase before it points at the row where the phase happens.
 
 const SEEN_KEY = "playground-tour-seen";
-const tour = { name: null, steps: [], index: 0, cleanup: null, element: null };
+/// `started` counts the tours started: a step's command belongs to the one that asked for it.
+const tour = { name: null, steps: [], index: 0, cleanup: null, element: null, started: 0 };
 
 function tourActive() {
   return tour.name !== null;
@@ -186,9 +187,10 @@ const E3_TOUR = [
     next: "Start",
   },
   {
-    before: async () => {
+    before: async (current) => {
       const fresh = await reset(PLAIN);
-      if (!fresh?.ok || !tourActive()) return fresh;
+      // Ended, or replaced by another tour, while the world reset: this tour asks for no more.
+      if (!fresh?.ok || !current()) return fresh;
       return until({ kind: "stage", e3: 1, stage: "Requested" });
     },
     target: () => focusRow(isCall("RequestE3")),
@@ -303,6 +305,7 @@ function startTour(name) {
   stopPlaying();
   $("invite").hidden = true;
   tour.cleanup?.();
+  tour.started += 1;
   tour.name = name;
   tour.steps = name === "e3" ? E3_TOUR : DASHBOARD_TOUR;
   tour.index = 0;
@@ -335,8 +338,11 @@ async function showTourStep() {
     $("tour-text").replaceChildren(p("Getting there…", "waiting"));
     place(null);
     const failed = failures;
-    const reply = await step.before();
-    if (!tourActive() || tour.steps[tour.index] !== step) return;
+    const started = tour.started;
+    const current = () =>
+      tourActive() && tour.started === started && tour.steps[tour.index] === step;
+    const reply = await step.before(current);
+    if (!current()) return;
     if (failures !== failed) return stuckTourStep();
     // A run the world took can still stop short, as one whose nodes are all down does: the step
     // would tell what did not happen.

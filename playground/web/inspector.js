@@ -22,7 +22,11 @@ function renderPanel() {
   const empty = tabsWithContent();
   if (empty[view.tab]) view.tab = "step";
   for (const button of $("tabs").querySelectorAll("button")) {
-    button.setAttribute("aria-selected", String(button.value === view.tab));
+    const chosen = button.value === view.tab;
+    button.setAttribute("aria-selected", String(chosen));
+    // One stop on Tab for the tablist: its arrow keys move within it.
+    button.tabIndex = chosen ? 0 : -1;
+    if (chosen) $("panel").setAttribute("aria-labelledby", button.id);
     button.disabled = Boolean(empty[button.value]);
     button.title = empty[button.value] ?? "";
     if (button.value === "flight") {

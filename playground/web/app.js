@@ -1337,7 +1337,7 @@ function unreachable(spec, idle) {
   if (kind === "stage" || kind === "ended") {
     if (!request) return requesting() ? null : "No E3 yet.";
     if (kind === "ended") {
-      return request.holders.length ? null : `Every node has let E3 ${request.e3} go.`;
+      return request.ended ? `Every node has let E3 ${request.e3} go.` : null;
     }
     if (new Map(request.stages).has(value)) return `E3 ${request.e3} is past it.`;
     if (["Complete", "Failed"].includes(request.stage)) return `E3 ${request.e3} is over.`;
@@ -1464,7 +1464,7 @@ async function play() {
 }
 
 async function step() {
-  if (store.next === null || view.playing) return null;
+  if (store.next === null || view.playing || blocked()) return null;
   const reply = await send({ op: "step", count: 1 }, { animate: true });
   const last = [...store.events].reverse().find(visible);
   if (reply?.ok && last && view.selected !== null) select(last.id);
@@ -1486,6 +1486,9 @@ function toggleFollow() {
 
 /// Runs this world again from time 0, after a second click: the first one arms the key.
 async function startOver() {
+  // Before the world first answers, the page knows neither its time nor its setup.
+  if (store.run === null) await queue;
+  if (store.run === null) return;
   const key = $("restart");
   if (store.now > 1 && !key.classList.contains("armed")) {
     key.classList.add("armed");
@@ -1542,6 +1545,29 @@ function closeMenus(except) {
     panel.hidden = true;
     document.querySelector(`[data-menu="${panel.id}"]`)?.setAttribute("aria-expanded", "false");
   }
+}
+
+/// A tablist's arrow keys, Home and End move along its tabs that can be chosen, and choose the one
+/// they reach. They stop there: on the board, the right arrow delivers the next thing in flight.
+function tablistKeys(list, choose) {
+  list.addEventListener("keydown", (event) => {
+    const moves = { ArrowLeft: -1, ArrowRight: 1, Home: "first", End: "last" };
+    const move = moves[event.key];
+    if (move === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const tabs = [...list.querySelectorAll('[role="tab"]')].filter((tab) => !tab.disabled);
+    if (!tabs.length) return;
+    const at = tabs.indexOf(document.activeElement);
+    const next =
+      move === "first"
+        ? 0
+        : move === "last"
+          ? tabs.length - 1
+          : (Math.max(at, 0) + move + tabs.length) % tabs.length;
+    tabs[next].focus();
+    choose(tabs[next].value);
+  });
 }
 
 function closePopover() {
@@ -1700,9 +1726,10 @@ function operatorMenu(number, anchor) {
 /// Sends a fault, then shows the event it caused.
 async function fault(command, type) {
   const reply = await send(command);
-  if (!reply?.ok) return;
+  if (!reply?.ok) return reply;
   const last = [...store.events].reverse().find((event) => event.type === type);
   if (last) select(last.id, { scroll: true });
+  return reply;
 }
 
 function flightMenu(id, anchor) {
@@ -1737,7 +1764,7 @@ function flightMenu(id, anchor) {
 // ---- Requests, worlds and scenarios -------------------------------------------------------
 
 async function requestE3() {
-  const reply = await send({ op: "request", terms: prefs.terms });
+  const reply = await send({ op: "request", terms: structuredClone(prefs.terms) });
   if (!reply?.ok) return;
   view.awaiting = reply.requested;
   toast(
@@ -1801,7 +1828,7 @@ const SCENARIOS = [
     title: "A quiet E3",
     text: "Four operators, a Minimum committee, nothing goes wrong. Step from the request to the plaintext.",
     run: async () => {
-      await reset(PLAIN);
+      must(await reset(PLAIN));
       return "Press Step. The first rows are the request, the seed, and each node's ticket.";
     },
   },
@@ -1810,10 +1837,10 @@ const SCENARIOS = [
     title: "Crash the aggregator in the middle of the DKG",
     text: "Party 0 crashes while it deals its shares. Watch the replay, the catch-up and the outbox.",
     run: async () => {
-      await reset(PLAIN);
-      await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" });
-      await until({ kind: "time", at: 106 });
-      await fault({ op: "crash", operator: party(0) }, "restart");
+      must(await reset(PLAIN));
+      must(await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" }));
+      must(await until({ kind: "time", at: 106 }));
+      must(await fault({ op: "crash", operator: party(0) }, "restart"));
       return `op ${party(0)} crashed while its shares were being dealt. Once the reader has caught up, the outbox runs the job again.`;
     },
   },
@@ -1822,9 +1849,9 @@ const SCENARIOS = [
     title: "A dealer cheats",
     text: "Party 1 deals shares whose C2a proof fails. The others accuse it, vote, and slash it out.",
     run: async () => {
-      await reset(PLAIN);
-      await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" });
-      await send({ op: "cheat", operator: party(1), on: true });
+      must(await reset(PLAIN));
+      must(await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" }));
+      must(await send({ op: "cheat", operator: party(1), on: true }));
       return `op ${party(1)} will deal failing shares. Step on: look for its shares failing, then an accusation, votes, and ProposeSlash.`;
     },
   },
@@ -1833,9 +1860,9 @@ const SCENARIOS = [
     title: "The key publisher's writer stalls",
     text: "Party 0 makes the key but cannot reach the chain. After its 40-minute budget, the next member publishes.",
     run: async () => {
-      await reset(PLAIN);
-      await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" });
-      await send({ op: "stall", operator: party(0), on: true });
+      must(await reset(PLAIN));
+      must(await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" }));
+      must(await send({ op: "stall", operator: party(0), on: true }));
       return `op ${party(0)}'s calls now stay in its outbox. Run to "has its key published" to see who takes over.`;
     },
   },
@@ -1844,9 +1871,9 @@ const SCENARIOS = [
     title: "A member is down through the DKG",
     text: "Party 2 goes down right after the committee is finalized. The roster forms without it.",
     run: async () => {
-      await reset(PLAIN);
-      await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" });
-      await send({ op: "down", operator: party(2) });
+      must(await reset(PLAIN));
+      must(await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" }));
+      must(await send({ op: "down", operator: party(2) }));
       return `op ${party(2)} is down: gossip to it is lost. Bring it back up from its menu, and watch it catch up.`;
     },
   },
@@ -1855,9 +1882,9 @@ const SCENARIOS = [
     title: "The network splits",
     text: "Party 2 is cut off from the others, but keeps running. Its messages never cross, and the roster forms without it.",
     run: async () => {
-      await reset(PLAIN);
-      await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" });
-      await setLink(party(2), { cut: true });
+      must(await reset(PLAIN));
+      must(await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" }));
+      must(await setLink(party(2), { cut: true }));
       return `op ${party(2)} is on the other side of a split: look for "the network is split" in its lane.`;
     },
   },
@@ -1866,8 +1893,8 @@ const SCENARIOS = [
     title: "An operator drains",
     text: "op 4 takes no new E3 before the seed arrives, so it submits no ticket and another operator gets its seat.",
     run: async () => {
-      await reset(PLAIN);
-      await send({ op: "drain", operator: 4, on: true });
+      must(await reset(PLAIN));
+      must(await send({ op: "drain", operator: 4, on: true }));
       return "op 4 drains: step through the seed and the tickets, then look at the committee.";
     },
   },
@@ -1877,7 +1904,7 @@ const SCENARIOS = [
     text: "Every job that makes a proof takes 2 to 10 minutes; checks take seconds. The DKG stretches over the window.",
     run: async () => {
       const timing = { ...PLAIN.timing, proving: { min: 120, max: 600 } };
-      await reset({ ...PLAIN, timing });
+      must(await reset({ ...PLAIN, timing }));
       return 'Run to "has its key published": the gaps between rows are the proofs being made.';
     },
   },
@@ -1886,7 +1913,7 @@ const SCENARIOS = [
     title: "The requester never computes",
     text: "The key is published but no ciphertext comes. The nodes mark the E3 failed in turns, settle it, and let it go.",
     run: async () => {
-      await reset({ ...PLAIN, terms: { ...PLAIN.terms, compute: null } });
+      must(await reset({ ...PLAIN, terms: { ...PLAIN.terms, compute: null } }));
       return 'Run to "fails", then to "is let go by every node".';
     },
   },
@@ -1896,7 +1923,8 @@ const SCENARIOS = [
     text: "Ten operators, N 9. A tenth of messages lost, a fifth twice, up to 3 s late. Re-sends make up for it.",
     run: async () => {
       const network = { ...PLAIN.network, latency: { min: 1, max: 3 }, drop: 0.1, duplicate: 0.2 };
-      await reset({ ...PLAIN, operators: 10, terms: { ...PLAIN.terms, size: "micro" }, network });
+      const terms = { ...PLAIN.terms, size: "micro" };
+      must(await reset({ ...PLAIN, operators: 10, terms, network }));
       return "Look for red crosses on the wires: messages that never arrived.";
     },
   },
@@ -1905,7 +1933,7 @@ const SCENARIOS = [
     title: "A Small committee",
     text: "22 operators, N 19, H 14, T 9: the lottery leaves 3 out, 14 dealers make the key, and 10 shares decrypt. Thousands of deliveries: use Run to.",
     run: async () => {
-      await reset({ ...PLAIN, operators: 22, terms: { ...PLAIN.terms, size: "small" } });
+      must(await reset({ ...PLAIN, operators: 22, terms: { ...PLAIN.terms, size: "small" } }));
       return 'Run to "has its committee", then to "has its key published". Each member checks the 18 others, so the DKG takes thousands of deliveries.';
     },
   },
@@ -1915,9 +1943,26 @@ const SCENARIOS = [
 /// started meanwhile must not come between.
 let scenarios = Promise.resolve();
 function runScenario(scenario) {
-  const run = scenarios.then(() => scenario.run());
+  const run = scenarios.then(() => scenario.run()).catch((error) => {
+    if (!(error instanceof SetupStopped)) throw error;
+    // A command the world refused said why already; a run that stopped short says it here.
+    if (error.message) toast(error.message, true);
+    return null;
+  });
   scenarios = run.catch(() => null);
   return run;
+}
+
+/// A scenario's setup stops at the first command the world refuses, or at a run that stops short
+/// of where the scenario starts: its instructions would describe a world that is not there.
+class SetupStopped extends Error {}
+
+function must(reply) {
+  if (!reply?.ok) throw new SetupStopped();
+  if (reply.ran && !reply.ran.reached) {
+    throw new SetupStopped("The scenario stopped: the world did not get to where it starts.");
+  }
+  return reply;
 }
 
 function renderScenarios() {
@@ -2024,6 +2069,11 @@ function setUp() {
           ? box.top - 20
           : window.innerHeight - box.bottom - 20;
         panel.style.maxHeight = `${room}px`;
+        // And within its width, however near an edge its button is.
+        panel.style.translate = "";
+        const rect = panel.getBoundingClientRect();
+        const shift = Math.max(8 - rect.left, Math.min(0, window.innerWidth - 8 - rect.right));
+        if (shift) panel.style.translate = `${shift}px 0`;
       }
     });
   }
@@ -2043,6 +2093,7 @@ function setUp() {
   $("tabs").addEventListener("click", (event) => {
     if (event.target.value) showTab(event.target.value);
   });
+  tablistKeys($("tabs"), showTab);
   $("legend").append(...legendList().childNodes);
   $("help-button").addEventListener("click", () => help(true));
   $("help-close").addEventListener("click", () => help(false));
@@ -2068,6 +2119,8 @@ function setUp() {
     }, 120);
   });
   document.addEventListener("keydown", (event) => {
+    // The share dialog shows one moment of the run: nothing moves behind it.
+    if (!$("share").hidden) return;
     if (event.target.closest("input, select, textarea") || event.metaKey || event.ctrlKey) return;
     if (event.altKey || tourActive()) return;
     // A focused button takes space and Enter itself: the shortcut would act twice.
@@ -2101,7 +2154,11 @@ function setUp() {
   setUpSettings();
   setUpTour();
   layout();
-  load().then(setUpLinks);
+  // The first state is read in the commands' line: no command's answer comes before it, and
+  // none is overtaken by it.
+  const loaded = queue.then(load);
+  queue = loaded.catch(() => null);
+  loaded.then(setUpLinks);
 }
 
 document.addEventListener("DOMContentLoaded", setUp);

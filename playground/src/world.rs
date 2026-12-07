@@ -450,6 +450,23 @@ impl World {
     }
 
     /// The operators whose node still holds `e3`; a node that is down counts by its store.
+    /// Whether every node has let the E3 go, for good: it is over on chain, and no node holds it,
+    /// nor will once it reads the E3 from the chain, as one whose read is on its way, or one that
+    /// is down and reads it as it starts.
+    pub fn ended(&self, e3: &E3Id) -> bool {
+        let request = self.contracts.requests.get(e3);
+        let over = request.is_some_and(|r| matches!(r.stage, Stage::Complete | Stage::Failed));
+        let unread = self.queue.values().any(|item| {
+            matches!(&item.what, What::Input { input, flight: Flight::Chain, .. }
+                if input_e3(input) == Some(*e3))
+        });
+        let down = self
+            .operators
+            .iter()
+            .any(|op| self.unread_while_down(op, e3));
+        over && !unread && !down && self.holders(e3).is_empty()
+    }
+
     /// Whether a node that is down has a log of the E3 still to read, which its start reads, as
     /// `catch_up` does: every log after the last one it applied.
     fn unread_while_down(&self, op: &Operator, e3: &E3Id) -> bool {
@@ -486,8 +503,9 @@ impl World {
 
     // ---- Moving the world -------------------------------------------------------------------
 
-    /// Delivers the next thing in flight. Whether there was one.
-    pub fn step(&mut self) -> bool {
+    /// Delivers the next thing in flight. Whether there was one. It records nothing: a run that
+    /// delivers goes through `run` or `make`, which record what it delivered.
+    fn step(&mut self) -> bool {
         let Some((slot, item)) = self.queue.pop_first() else {
             return false;
         };
@@ -555,23 +573,7 @@ impl World {
                     let request = self.contracts.requests.get(&e3_protocol::testing::e3(e3));
                     request.is_some_and(|r| r.stages.iter().any(|(s, _)| *s == stage))
                 }
-                Until::Ended { e3 } => {
-                    let id = e3_protocol::testing::e3(*e3);
-                    let request = self.contracts.requests.get(&id);
-                    let over =
-                        request.is_some_and(|r| matches!(r.stage, Stage::Complete | Stage::Failed));
-                    // A node that has yet to read the E3 from the chain holds it once it does: one
-                    // whose read is on its way, and one that is down, which reads it as it starts.
-                    let unread = self.queue.values().any(|item| {
-                        matches!(&item.what, What::Input { input, flight: Flight::Chain, .. }
-                            if input_e3(input) == Some(id))
-                    });
-                    let down = self
-                        .operators
-                        .iter()
-                        .any(|op| self.unread_while_down(op, &id));
-                    over && !unread && !down && self.holders(&id).is_empty()
-                }
+                Until::Ended { e3 } => self.ended(&e3_protocol::testing::e3(*e3)),
                 Until::Time { at } => self.next_due().is_none_or(|due| due > *at),
                 Until::Fact { e3 } => self.events[start..].iter().any(|event| {
                     event.e3 == Some(*e3)
@@ -605,7 +607,7 @@ impl World {
     }
 
     /// The requester asks for an E3 on `terms`; its transaction lands a second later.
-    pub fn request(&mut self, terms: Terms) -> Result<u64, String> {
+    pub(crate) fn request(&mut self, terms: Terms) -> Result<u64, String> {
         terms.check()?;
         self.requested += 1;
         let call = Call::Request {
@@ -626,7 +628,7 @@ impl World {
     }
 
     /// The node stops without warning and starts again on its store.
-    pub fn crash(&mut self, number: u64) -> Result<(), String> {
+    pub(crate) fn crash(&mut self, number: u64) -> Result<(), String> {
         let to = self.index(number)?;
         let engine = self.operators[to]
             .engine
@@ -639,7 +641,7 @@ impl World {
         Ok(())
     }
 
-    pub fn set_online(&mut self, number: u64, online: bool) -> Result<(), String> {
+    pub(crate) fn set_online(&mut self, number: u64, online: bool) -> Result<(), String> {
         let to = self.index(number)?;
         let up = self.operators[to].engine.is_some();
         match (up, online) {
@@ -674,7 +676,7 @@ impl World {
         }
     }
 
-    pub fn set_stalled(&mut self, number: u64, stalled: bool) -> Result<(), String> {
+    pub(crate) fn set_stalled(&mut self, number: u64, stalled: bool) -> Result<(), String> {
         let to = self.index(number)?;
         self.operators[to].stalled = stalled;
         let text = match stalled {
@@ -704,7 +706,7 @@ impl World {
         Ok(())
     }
 
-    pub fn set_faulty(&mut self, number: u64, faulty: bool) -> Result<(), String> {
+    pub(crate) fn set_faulty(&mut self, number: u64, faulty: bool) -> Result<(), String> {
         let to = self.index(number)?;
         self.operators[to].faulty = faulty;
         let text = match faulty {
@@ -717,7 +719,7 @@ impl World {
         Ok(())
     }
 
-    pub fn set_lag(&mut self, number: u64, lag: UnixSecs) -> Result<(), String> {
+    pub(crate) fn set_lag(&mut self, number: u64, lag: UnixSecs) -> Result<(), String> {
         let to = self.index(number)?;
         if lag > 86_400 {
             return Err("a chain lag is at most a day".into());
@@ -730,20 +732,20 @@ impl World {
         Ok(())
     }
 
-    pub fn set_network(&mut self, network: Network) -> Result<(), String> {
+    pub(crate) fn set_network(&mut self, network: Network) -> Result<(), String> {
         network.check(self.operators.len() as u64)?;
         self.network = network;
         Ok(())
     }
 
-    pub fn set_timing(&mut self, timing: Timing) -> Result<(), String> {
+    pub(crate) fn set_timing(&mut self, timing: Timing) -> Result<(), String> {
         timing.check()?;
         self.timing = timing;
         Ok(())
     }
 
     /// The operator's drain setting, which its node takes as an input at once.
-    pub fn set_draining(&mut self, number: u64, draining: bool) -> Result<(), String> {
+    pub(crate) fn set_draining(&mut self, number: u64, draining: bool) -> Result<(), String> {
         let to = self.index(number)?;
         if self.operators[to].engine.is_none() {
             return Err(format!("op {number} is down"));
@@ -760,7 +762,7 @@ impl World {
 
     /// The bonding registry changes the operator's ticket balance or activity; every node reads
     /// the change from the chain.
-    pub fn set_registry(
+    pub(crate) fn set_registry(
         &mut self,
         number: u64,
         tickets: Option<u64>,
@@ -798,7 +800,7 @@ impl World {
     }
 
     /// Acts on one item in flight.
-    pub fn act(&mut self, id: u64, action: &str, secs: UnixSecs) -> Result<(), String> {
+    pub(crate) fn act(&mut self, id: u64, action: &str, secs: UnixSecs) -> Result<(), String> {
         let slot = *self
             .queue
             .iter()

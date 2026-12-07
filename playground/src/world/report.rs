@@ -237,6 +237,8 @@ pub struct RequestView {
     pub terms: Terms,
     /// Operators that still hold the E3.
     pub holders: Vec<u64>,
+    /// Every node has let the E3 go, for good, as `Until::Ended` waits for.
+    pub ended: bool,
 }
 
 #[derive(Serialize)]
@@ -451,6 +453,7 @@ impl World {
                     released: request.released,
                     terms: request.terms,
                     holders: self.holders(&request.e3),
+                    ended: self.ended(&request.e3),
                 }
             })
             .collect()

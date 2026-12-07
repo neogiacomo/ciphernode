@@ -67,7 +67,10 @@ function closeSettings() {
 
 function renderSettings() {
   for (const button of $("settings-tabs").querySelectorAll("button")) {
-    button.setAttribute("aria-selected", String(button.value === drawer.tab));
+    const chosen = button.value === drawer.tab;
+    button.setAttribute("aria-selected", String(chosen));
+    button.tabIndex = chosen ? 0 : -1;
+    if (chosen) $("settings-panel").setAttribute("aria-labelledby", button.id);
   }
   const tabs = {
     network: networkSettings,
@@ -269,8 +272,25 @@ function changeNetwork(update) {
 
 async function applyNetwork(network) {
   const reply = await send({ op: "network", network });
-  if (drawer.network === network || !reply?.ok) drawer.network = null;
-  renderSettings();
+  // The edit last asked for is this one's, or a later one's built on it: a later one keeps its
+  // own, whatever became of this.
+  if (drawer.network === network) drawer.network = null;
+  answered(reply);
+  return reply;
+}
+
+/// A change was answered: the drawer shows the world's settings, and says the change applied.
+/// Not under a field the user is in: their unfinished input stays, and the drawer catches up
+/// once they leave it.
+function answered(reply) {
+  const panel = $("settings-panel");
+  if (!panel.contains(document.activeElement)) renderSettings();
+  else {
+    const later = () => {
+      if (!panel.contains(document.activeElement)) renderSettings();
+    };
+    panel.addEventListener("focusout", () => setTimeout(later), { once: true });
+  }
   if (reply?.ok) saved();
 }
 
@@ -298,9 +318,9 @@ function changeTiming(update) {
 
 async function applyTiming(timing) {
   const reply = await send({ op: "timing", timing });
-  if (drawer.timing === timing || !reply?.ok) drawer.timing = null;
-  renderSettings();
-  if (reply?.ok) saved();
+  if (drawer.timing === timing) drawer.timing = null;
+  answered(reply);
+  return reply;
 }
 
 // ---- Tabs ----------------------------------------------------------------------------------
@@ -581,9 +601,12 @@ function setUpSettings() {
     $("settings").hidden ? openSettings() : closeSettings(),
   );
   $("settings-close").addEventListener("click", closeSettings);
-  $("settings-tabs").addEventListener("click", (event) => {
-    if (!event.target.value) return;
-    drawer.tab = event.target.value;
+  const chooseTab = (tab) => {
+    drawer.tab = tab;
     renderSettings();
+  };
+  $("settings-tabs").addEventListener("click", (event) => {
+    if (event.target.value) chooseTab(event.target.value);
   });
+  tablistKeys($("settings-tabs"), chooseTab);
 }

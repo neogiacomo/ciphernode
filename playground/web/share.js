@@ -89,18 +89,28 @@ function describe(recipe) {
 
 /// This run as it is now, from the server: its recipe and what is on screen, as a link.
 async function capture() {
-  // What the page asked for first, so the page shows the run it shares.
-  await queue;
-  const response = await world(`api/recipe?run=${store.run ?? 0}`);
-  const recipe = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(recipe?.error ?? `the playground answered ${response.status}`);
+  // In the commands' line: after what the page asked for, and before anything it asks for next,
+  // so the recipe, the time and the rows on screen are of one moment of the run.
+  const moment = queue.then(async () => {
+    const response = await world(`api/recipe?run=${store.run ?? 0}`);
+    const recipe = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new Error(recipe?.error ?? `the playground answered ${response.status}`);
+    }
+    const selected = store.byId.get(view.selected);
+    return {
+      shared: { recipe, view: { focus: view.focus, selected: view.selected } },
+      now: store.now,
+      selected: selected && { lane: selected.lane, at: selected.at },
+    };
+  });
+  queue = moment.catch(() => null);
+  const { shared, now, selected } = await moment;
   // The link and the file come from the same capture, set together once it is packed.
-  const shared = { recipe, view: { focus: view.focus, selected: view.selected } };
   const link = `${SHARE_PAGE}${RUN_LINK}${RUN_FORMAT}.${await pack(shared)}`;
   sharing.shared = shared;
   sharing.link = link;
-  sharing.summary = `${describe(recipe)}, up to ${fmt(store.now)} s`;
-  const selected = store.byId.get(view.selected);
+  sharing.summary = `${describe(shared.recipe)}, up to ${fmt(now)} s`;
   const where = selected
     ? ` It opens on the row you selected: ${operatorName(selected.lane)} at ${fmt(selected.at)} s.`
     : "";
@@ -118,6 +128,8 @@ function defaultName() {
 }
 
 async function openShare() {
+  // The dialog shows one moment of the run: Play stops there.
+  stopPlaying();
   closeMenus();
   closePopover();
   closeSettings();
@@ -278,18 +290,19 @@ function renderSaved() {
 // ---- Opening a run -------------------------------------------------------------------------------
 
 /// Rebuilds a run here, saved or shared, and shows what was on screen when it was kept.
+/// Opens a shared run. Its answer from the world: none when the world did not answer.
 async function loadShared(shared, what = "A shared run") {
   const recipe = shared?.recipe ?? shared;
   if (!recipe?.setup || !Array.isArray(recipe.moves)) {
     toast("That is not a playground run.", true);
-    return;
+    return { ok: false };
   }
   closeShare();
   if (tourActive()) endTour();
   stopPlaying();
   $("invite").hidden = true;
   const reply = await send({ op: "replay", recipe });
-  if (!reply?.ok) return;
+  if (!reply?.ok) return reply;
   const { focus, selected } = shared.view ?? {};
   if (focus !== undefined && focus !== null && focus !== view.focus) {
     if (store.chain.some((request) => request.e3 === focus)) {
@@ -301,6 +314,7 @@ async function loadShared(shared, what = "A shared run") {
     select(selected, { scroll: true });
   }
   toast(reply.note ?? `${what}: ${describe(recipe)}, up to ${fmt(store.now)} s.`, Boolean(reply.note));
+  return reply;
 }
 
 async function openPasted() {
@@ -324,19 +338,25 @@ async function openFile(event) {
   }
 }
 
-/// A link to a run opens it: once the page has the world, so the replay comes after it.
+/// A link to a run opens it: once the page has the world, so the replay comes after it. The link
+/// stays in the address until it is read for good, opened or refused: a reload before then tries
+/// again, and one after does not rebuild the run over what was done since.
 async function openSharedLink() {
   if (!location.hash.startsWith(RUN_LINK)) return;
   const link = location.hash;
-  // The link goes first: a reload must not rebuild the run over what was done since.
-  history.replaceState(null, "", location.pathname + location.search);
-  if (store.run === null) {
-    await new Promise((resolve) => document.addEventListener("world", resolve, { once: true }));
-  }
+  // The page's first state comes first in the commands' line. Without it the world does not
+  // answer, and the page says so: the link waits for a reload.
+  await queue;
+  if (store.run === null) return;
+  let reply;
   try {
-    await loadShared(await readShared(link));
+    reply = await loadShared(await readShared(link));
   } catch (error) {
     toast(`That link does not hold a playground run: ${error.message}.`, true);
+    reply = { ok: false };
+  }
+  if (reply && location.hash === link) {
+    history.replaceState(null, "", location.pathname + location.search);
   }
 }
 

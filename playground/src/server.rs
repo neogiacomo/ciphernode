@@ -110,6 +110,8 @@ struct Response {
     content_type: &'static str,
     body: Vec<u8>,
     policy: bool,
+    /// Where a redirect sends the browser.
+    location: Option<&'static str>,
 }
 
 impl Response {
@@ -119,6 +121,14 @@ impl Response {
             content_type,
             body: body.into(),
             policy: false,
+            location: None,
+        }
+    }
+
+    fn redirect(location: &'static str) -> Self {
+        Self {
+            location: Some(location),
+            ..Self::new(308, "text/plain; charset=utf-8", format!("see {location}"))
         }
     }
 
@@ -218,6 +228,7 @@ fn write(stream: &mut TcpStream, response: Response) -> io::Result<()> {
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        308 => "Permanent Redirect",
         409 => "Conflict",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
@@ -233,16 +244,22 @@ fn write(stream: &mut TcpStream, response: Response) -> io::Result<()> {
     if response.policy {
         head.push_str(&format!("Content-Security-Policy: {PAGE_POLICY}\r\n"));
     }
+    if let Some(location) = response.location {
+        head.push_str(&format!("Location: {location}\r\n"));
+    }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
     stream.write_all(&response.body)?;
     stream.flush()
 }
 
-/// Whether a host or origin names this server.
+/// Whether a host or origin names this server. A browser leaves out the port it does not need to
+/// say, HTTP's 80.
 fn ours(shared: &Shared, authority: &str) -> bool {
     let port = shared.port;
-    authority == format!("127.0.0.1:{port}") || authority == format!("localhost:{port}")
+    authority == format!("127.0.0.1:{port}")
+        || authority == format!("localhost:{port}")
+        || (port == 80 && (authority == "127.0.0.1" || authority == "localhost"))
 }
 
 fn route(shared: &Shared, request: &Request) -> Response {
@@ -271,9 +288,11 @@ fn route(shared: &Shared, request: &Request) -> Response {
             api::answer(&mut world, "GET", &request.path, &request.query, &[]).into()
         }
         ("POST", "/api/command") => command(shared, request),
-        ("GET", path) if path == "/explorer" || path.starts_with("/explorer/") => {
-            let file = path.strip_prefix("/explorer").unwrap_or(path);
-            explorer(shared, file.strip_prefix('/').unwrap_or(file))
+        // The explorer's files are relative to its folder: at /explorer they would be looked for
+        // at the root.
+        ("GET", "/explorer") => Response::redirect("/explorer/"),
+        ("GET", path) if path.starts_with("/explorer/") => {
+            explorer(shared, path.strip_prefix("/explorer/").unwrap_or(path))
         }
         (_, "/api/command") => Response::error(405, "send commands with POST"),
         _ => Response::error(404, "not found"),
@@ -398,6 +417,26 @@ mod tests {
             route(&shared, &request("GET", "/", &[HOST], "")).status,
             200
         );
+    }
+
+    #[test]
+    fn on_port_80_a_browser_names_the_host_without_its_port() {
+        let shared = Shared {
+            port: 80,
+            ..shared()
+        };
+        let page = request("GET", "/", &[("Host", "127.0.0.1")], "");
+        assert_eq!(route(&shared, &page).status, 200);
+        let other = request("GET", "/", &[("Host", "127.0.0.1:4747")], "");
+        assert_eq!(route(&shared, &other).status, 403);
+        let origin = ("Origin", "http://localhost");
+        let command = request(
+            "POST",
+            "/api/command",
+            &[("Host", "localhost"), JSON, origin],
+            STEP,
+        );
+        assert_eq!(route(&shared, &command).status, 200);
     }
 
     #[test]
@@ -602,6 +641,10 @@ mod tests {
             let response = route(&shared, &request("GET", file, &[HOST], ""));
             assert_eq!(response.status, 200, "{file}");
         }
+        // Its files are relative to its folder: the bare path goes to the folder.
+        let bare = route(&shared, &request("GET", "/explorer", &[HOST], ""));
+        assert_eq!(bare.status, 308);
+        assert_eq!(bare.location, Some("/explorer/"));
         assert_eq!(explorer(&shared, "").status, 200);
         assert_eq!(
             explorer(&shared, "fonts/openmono-bold-latin.woff2").status,

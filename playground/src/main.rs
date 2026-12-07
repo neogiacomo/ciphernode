@@ -10,9 +10,10 @@
 
 use e3_playground::{serve, Setup, World};
 use std::{
+    collections::hash_map::RandomState,
+    hash::{BuildHasher, Hasher},
     net::TcpListener,
     process::{Command, ExitCode},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 const DEFAULT_PORT: u16 = 4747;
@@ -69,11 +70,10 @@ fn main() -> ExitCode {
             eprintln!("cannot open a browser ({error}); open {url} yourself");
         }
     }
-    // A page left open from an earlier process sees a new run, and starts over.
-    let run = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or_default();
+    // A page left open from an earlier process sees a new run, and starts over. Runs start at a
+    // random number below 2^52, which a page holds exactly: a run that an earlier process issued,
+    // one of its resets included, comes back only by a chance of about one in 2^52.
+    let run = (RandomState::new().build_hasher().finish() >> 12).max(1);
     match serve(listener, World::new(Setup::default(), run)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

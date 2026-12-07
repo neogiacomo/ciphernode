@@ -277,6 +277,8 @@ input[type="number"] {
   display: grid;
   gap: 2px;
   min-width: 250px;
+  /* A narrow window keeps the whole menu: the menu's code moves it back within the edges. */
+  max-width: calc(100vw - 16px);
   padding: 10px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -289,7 +291,7 @@ input[type="number"] {
   right: 0;
 }
 .menu-wide {
-  min-width: 360px;
+  min-width: min(360px, calc(100vw - 16px));
 }
 /* Entries of a menu. A submit button in a menu keeps the look of a button. */
 .menu-item {
