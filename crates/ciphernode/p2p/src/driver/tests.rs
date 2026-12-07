@@ -159,13 +159,27 @@ where
     }
 }
 
-/// Operators 1, 2 and 3, each connected to the others.
+/// Operators 1, 2 and 3, each connected to the others and on the topic.
 async fn network() -> [Node; 3] {
     let first = node(1, Vec::new()).await;
     let second = node(2, first.p2p.listening().to_vec()).await;
     let peers = [first.p2p.listening(), second.p2p.listening()].concat();
     let third = node(3, peers).await;
+    for node in [&first, &second, &third] {
+        on_topic(node, 2).await;
+    }
     [first, second, third]
+}
+
+/// Waits until `node` knows `peers` peers on its topic. gossipsub sends a message only to the
+/// peers it knows are on the topic, and keeps no copy for one that joins later: a message
+/// published before then can miss a peer, and a test would wait for it in vain.
+async fn on_topic(node: &Node, peers: usize) {
+    let start = tokio::time::Instant::now();
+    while node.p2p.topic_peers().await < peers {
+        assert!(start.elapsed() < WAIT, "the peers never joined the topic");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 /// Copy `copy` of `message`, signed now; copies with different numbers are different bytes.
@@ -306,6 +320,7 @@ async fn a_peer_given_by_its_address_alone_is_reached() {
         })
         .collect();
     let mut second = node(2, bare).await;
+    on_topic(&first, 1).await;
     let message = key(&first, 1);
     publish(&first, signed(message.clone(), 1, 10)).await;
     assert_eq!(received(&mut second).await, message);
@@ -392,6 +407,9 @@ async fn nodes_that_know_only_a_bootstrap_node_find_each_other() {
     let (bootstrap, _stopped) = P2p::bootstrap(config(9, Vec::new())).await.unwrap();
     let first = node(1, bootstrap.listening().to_vec()).await;
     let mut second = node(2, bootstrap.listening().to_vec()).await;
+    // The bootstrap node takes no messages: the peer on the topic is the other node, found
+    // through it.
+    on_topic(&first, 1).await;
     let message = key(&first, 1);
     publish(&first, signed(message.clone(), 1, 10)).await;
     assert_eq!(received(&mut second).await, message);
@@ -473,6 +491,7 @@ async fn a_blob_with_other_bytes_is_never_stored() {
         unreachable!("a key message")
     };
     let forged = sent.key;
+    on_topic(&first, 1).await;
     publish(&first, signed(message.clone(), 1, 10)).await;
     assert_eq!(received(&mut second).await, message);
     let result = fetch(&second, message).await;
@@ -489,6 +508,7 @@ async fn a_blob_with_other_bytes_is_never_stored() {
 async fn a_restarted_node_serves_what_it_holds() {
     let first = node(1, Vec::new()).await;
     let mut second = node(2, first.p2p.listening().to_vec()).await;
+    on_topic(&first, 1).await;
     let message = key(&first, 1);
     publish(&first, signed(message.clone(), 1, 10)).await;
     assert_eq!(received(&mut second).await, message);

@@ -148,14 +148,14 @@ Previous: [13. The chain adapter](13-chain.md) · [Contents](README.md) · Next:
 [`behaviour.rs`]: ../../crates/ciphernode/p2p/src/behaviour.rs
 [`peers.rs`]: ../../crates/ciphernode/p2p/src/peers.rs
 [`P2p`]: ../../crates/ciphernode/p2p/src/driver.rs#L118
-[`P2p::bootstrap`]: ../../crates/ciphernode/p2p/src/driver.rs#L150
-[`P2p::send`]: ../../crates/ciphernode/p2p/src/driver.rs#L240
-[`Driver::run`]: ../../crates/ciphernode/p2p/src/driver.rs#L401
-[`Driver::on_gossip`]: ../../crates/ciphernode/p2p/src/driver.rs#L635
-[`Driver::on_asked`]: ../../crates/ciphernode/p2p/src/driver.rs#L776
-[`Driver::may_read`]: ../../crates/ciphernode/p2p/src/driver.rs#L813
-[`Driver::store`]: ../../crates/ciphernode/p2p/src/driver.rs#L870
-[`fresh`]: ../../crates/ciphernode/p2p/src/driver.rs#L959
+[`P2p::bootstrap`]: ../../crates/ciphernode/p2p/src/driver.rs#L161
+[`P2p::send`]: ../../crates/ciphernode/p2p/src/driver.rs#L251
+[`Driver::run`]: ../../crates/ciphernode/p2p/src/driver.rs#L424
+[`Driver::on_gossip`]: ../../crates/ciphernode/p2p/src/driver.rs#L666
+[`Driver::on_asked`]: ../../crates/ciphernode/p2p/src/driver.rs#L807
+[`Driver::may_read`]: ../../crates/ciphernode/p2p/src/driver.rs#L844
+[`Driver::store`]: ../../crates/ciphernode/p2p/src/driver.rs#L901
+[`fresh`]: ../../crates/ciphernode/p2p/src/driver.rs#L990
 [`Inbox`]: ../../crates/ciphernode/p2p/src/inbox.rs#L57
 [`InboxWriter::push`]: ../../crates/ciphernode/p2p/src/inbox.rs#L72
 [`Fetcher`]: ../../crates/ciphernode/p2p/src/fetcher.rs#L74
@@ -171,11 +171,11 @@ Previous: [13. The chain adapter](13-chain.md) · [Contents](README.md) · Next:
 [`PeerProof`]: ../../crates/protocol/src/wire.rs#L25
 [`Admission`]: ../../crates/protocol/src/node.rs#L741
 [`a_broadcast_reaches_every_peer_and_its_blobs_come_on_request`]:
-  ../../crates/ciphernode/p2p/src/driver/tests.rs#L280
-[`an_old_or_future_copy_is_not_delivered`]: ../../crates/ciphernode/p2p/src/driver/tests.rs#L351
+  ../../crates/ciphernode/p2p/src/driver/tests.rs#L294
+[`an_old_or_future_copy_is_not_delivered`]: ../../crates/ciphernode/p2p/src/driver/tests.rs#L366
 [`a_message_from_an_operator_the_node_does_not_know_is_not_taken`]:
-  ../../crates/ciphernode/p2p/src/driver/tests.rs#L403
+  ../../crates/ciphernode/p2p/src/driver/tests.rs#L421
 [`a_peer_that_shows_the_proof_of_another_peer_gets_nothing_and_is_dropped`]:
-  ../../crates/ciphernode/p2p/src/driver/tests.rs#L535
+  ../../crates/ciphernode/p2p/src/driver/tests.rs#L555
 [`nodes_that_know_only_a_bootstrap_node_find_each_other`]:
-  ../../crates/ciphernode/p2p/src/driver/tests.rs#L391
+  ../../crates/ciphernode/p2p/src/driver/tests.rs#L406

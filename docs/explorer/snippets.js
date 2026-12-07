@@ -787,69 +787,69 @@ const snippets = {
     "anchor": 118,
     "text": "/// The node's place on the peer-to-peer network.\npub struct P2p {\n    commands: mpsc::Sender<Command>,\n    admitted: watch::Sender<Admission>,\n    peer: PeerId,\n    listening: Vec<Multiaddr>,\n    connected: Arc<AtomicUsize>,\n}"
   },
-  "crates/ciphernode/p2p/src/driver.rs#L150": {
-    "start": 148,
-    "anchor": 150,
+  "crates/ciphernode/p2p/src/driver.rs#L161": {
+    "start": 159,
+    "anchor": 161,
     "text": "/// Joins the network only to help peers find each other: the node answers their lookups and\n/// takes no part in their messages. The inbox only says when the network stopped.\npub async fn bootstrap(config: P2pConfig) -> Result<(Self, Inbox), P2pError> {\n    Self::join(config, false, PeerProof::default(), MemoryBlobs::default()).await\n}"
   },
-  "crates/ciphernode/p2p/src/driver.rs#L240": {
-    "start": 240,
-    "anchor": 240,
+  "crates/ciphernode/p2p/src/driver.rs#L251": {
+    "start": 251,
+    "anchor": 251,
     "text": "fn send(&self, command: Command) -> Result<(), NetworkError> {\n    self.commands\n        .try_send(command)\n        .map_err(|error| match error {\n            mpsc::error::TrySendError::Full(_) => NetworkError::Busy,\n            mpsc::error::TrySendError::Closed(_) => NetworkError::Stopped,\n        })\n}"
   },
-  "crates/ciphernode/p2p/src/driver.rs#L401": {
-    "start": 401,
-    "anchor": 401,
-    "text": "async fn run(mut self, mut commands: mpsc::Receiver<Command>) {\n    let mut dials = tokio::time::interval(DIAL_CHECK);\n    let mut retry = tokio::time::interval(PUBLISH_RETRY);\n    let mut peers = tokio::time::interval(PEER_CHECK);\n    loop {\n        tokio::select! {\n            command = commands.recv() => match command {\n                Some(Command::Publish { envelope, done }) => self.publish(envelope, done),\n                Some(Command::Fetch { message, done }) => self.fetch(message, done),\n                Some(Command::Close { done }) => {\n                    self.drain().await;\n                    let _ = done.send(());\n                    return;\n                }\n                None => {\n                    self.drain().await;\n                    return;\n                }\n            },\n            event = self.swarm.select_next_some() => self.on_event(event),\n            Some(served) = self.served.recv() => self.on_served(served),\n            Some((read, stored)) = self.stored.recv() => self.on_stored(read, stored),\n            _ = dials.tick() => self.dial_peers(),\n            _ = retry.tick() => self.retry_publishes(),\n            _ = peers.tick() => self.check_peers(),\n        }\n    }\n}"
+  "crates/ciphernode/p2p/src/driver.rs#L424": {
+    "start": 424,
+    "anchor": 424,
+    "text": "async fn run(mut self, mut commands: mpsc::Receiver<Command>) {\n    let mut dials = tokio::time::interval(DIAL_CHECK);\n    let mut retry = tokio::time::interval(PUBLISH_RETRY);\n    let mut peers = tokio::time::interval(PEER_CHECK);\n    loop {\n        tokio::select! {\n            command = commands.recv() => match command {\n                Some(Command::Publish { envelope, done }) => self.publish(envelope, done),\n                Some(Command::Fetch { message, done }) => self.fetch(message, done),\n                Some(Command::Close { done }) => {\n                    self.drain().await;\n                    let _ = done.send(());\n                    return;\n                }\n                #[cfg(test)]\n                Some(Command::TopicPeers(done)) => {\n                    let _ = done.send(self.subscribed().len());\n                }\n                None => {\n                    self.drain().await;\n                    return;\n                }\n            },\n            event = self.swarm.select_next_some() => self.on_event(event),\n            Some(served) = self.served.recv() => self.on_served(served),\n            Some((read, stored)) = self.stored.recv() => self.on_stored(read, stored),\n            _ = dials.tick() => self.dial_peers(),\n            _ = retry.tick() => self.retry_publishes(),\n            _ = peers.tick() => self.check_peers(),\n        }\n    }\n}"
   },
-  "crates/ciphernode/p2p/src/driver.rs#L635": {
-    "start": 630,
-    "anchor": 635,
+  "crates/ciphernode/p2p/src/driver.rs#L666": {
+    "start": 661,
+    "anchor": 666,
     "text": "/// Passes on every fresh envelope that opens and comes from an admitted sender, whoever it is\n/// for; queues the ones for this node, and remembers who sent each, to fetch its blobs from.\n/// Another sender's envelope, or an old copy, is ignored without blaming the peer that passed\n/// it on: a node whose chain reader is ahead may know an operator this one does not yet, and\n/// a clock may be off.\nfn on_gossip(&mut self, propagation: PeerId, id: MessageId, message: gossipsub::Message) {\n    let envelope = Envelope::decode(&message.data);\n    let fresh = envelope\n        .as_ref()\n        .is_some_and(|envelope| fresh(envelope.sent_at, unix_now()));\n    let opened = envelope.and_then(Envelope::open);\n    let admitted = fresh\n        && opened\n            .as_ref()\n            .is_some_and(|opened| self.admission.borrow().senders.contains(&opened.sender));\n    let acceptance = match (&opened, admitted) {\n        (Some(_), true) => MessageAcceptance::Accept,\n        (Some(_), false) => MessageAcceptance::Ignore,\n        (None, _) => MessageAcceptance::Reject,\n    };\n    self.swarm\n        .behaviour_mut()\n        .gossipsub\n        .report_message_validation_result(&id, &propagation, acceptance);\n    let me = self.proof.operator;\n    let Some(peer_message) = opened.filter(|opened| admitted && opened.is_for(me)) else {\n        return;\n    };\n    let mut peers: Vec<PeerId> = message.source.into_iter().collect();\n    if !peers.contains(&propagation) {\n        peers.push(propagation);\n    }\n    // A bootstrap peer offers no blobs. Who carried a message does not matter otherwise: its\n    // signature says who wrote it, and refusing the first copy would make the network's own\n    // duplicate filter drop the honest copies behind it.\n    let book = &self.swarm.behaviour().peers;\n    peers.retain(|peer| !book.takes_no_messages(peer));\n    if !peers.is_empty() {\n        self.sources.insert(peer_message.id(), peers);\n    }\n    let sender = peer_message.sender;\n    if !self.inbox.push(peer_message, message.data.len() as u64) {\n        if let Some(held_back) = self.refused.pass() {\n            warn!(%sender, held_back, \"the node's inbox has no room for this sender\");\n        }\n    }\n}"
   },
-  "crates/ciphernode/p2p/src/driver.rs#L776": {
-    "start": 773,
-    "anchor": 776,
+  "crates/ciphernode/p2p/src/driver.rs#L807": {
+    "start": 804,
+    "anchor": 807,
     "text": "/// Takes a peer's request for a blob. Only a member of the blob's E3 gets an answer with\n/// bytes. The claim costs nothing to check, so it comes first; a peer that claims a member it\n/// cannot prove to be is dropped, so a false claim costs it a new identity and connection.\nfn on_asked(\n    &mut self,\n    peer: PeerId,\n    request: InboundRequestId,\n    asked: BlobRequest,\n    channel: ResponseChannel<Option<ByteBuf>>,\n) {\n    let BlobRequest {\n        e3,\n        hash,\n        requester,\n    } = asked;\n    if !self.may_read(e3, requester.operator) {\n        self.answer_nothing(channel);\n        return;\n    }\n    if !requester.holds_for(&peer.to_bytes()) {\n        if let Some(held_back) = self.refused.pass() {\n            let operator = requester.operator;\n            warn!(%peer, %operator, held_back, \"a peer claimed to be a member it cannot prove to be\");\n        }\n        self.refuse(peer);\n        return;\n    }\n    let member = requester.operator;\n    let asked = Asked {\n        e3,\n        hash,\n        member,\n        channel,\n    };\n    match self.serving.ask(request, member, asked) {\n        Ok(()) => self.serve_next(),\n        Err(Asked { channel, .. }) => self.answer_nothing(channel),\n    }\n}"
   },
-  "crates/ciphernode/p2p/src/driver.rs#L813": {
-    "start": 813,
-    "anchor": 813,
+  "crates/ciphernode/p2p/src/driver.rs#L844": {
+    "start": 844,
+    "anchor": 844,
     "text": "fn may_read(&self, e3: E3Id, operator: Address) -> bool {\n    let admission = self.admission.borrow();\n    admission\n        .committees\n        .get(&e3)\n        .is_some_and(|committee| committee.contains(&operator))\n}"
   },
-  "crates/ciphernode/p2p/src/driver.rs#L870": {
-    "start": 869,
-    "anchor": 870,
+  "crates/ciphernode/p2p/src/driver.rs#L901": {
+    "start": 900,
+    "anchor": 901,
     "text": "/// Checks and stores a blob off this task. A fetch that ended keeps nothing.\nfn store(&mut self, read: u64, bytes: Vec<u8>) {\n    let Some((e3, blob)) = self.fetcher.expected(read) else {\n        self.fetcher.failed(read);\n        self.start_reads();\n        return;\n    };\n    let (blobs, stored) = (self.blobs.clone(), self.stored_writer.clone());\n    tokio::task::spawn_blocking(move || {\n        let outcome = if BlobRef::of(&bytes) != blob {\n            Stored::Wrong\n        } else {\n            match blobs.put(e3, &bytes) {\n                Ok(_) => Stored::Kept,\n                Err(error) => Stored::Failed(error.to_string()),\n            }\n        };\n        let _ = stored.send((read, outcome));\n    });\n}"
   },
-  "crates/ciphernode/p2p/src/driver.rs#L959": {
-    "start": 958,
-    "anchor": 959,
+  "crates/ciphernode/p2p/src/driver.rs#L990": {
+    "start": 989,
+    "anchor": 990,
     "text": "/// Whether a copy sent at `sent_at` counts at `now`.\nfn fresh(sent_at: u64, now: u64) -> bool {\n    sent_at.saturating_add(MAX_COPY_AGE) >= now && sent_at <= now.saturating_add(MAX_CLOCK_AHEAD)\n}"
   },
-  "crates/ciphernode/p2p/src/driver/tests.rs#L280": {
-    "start": 278,
-    "anchor": 280,
+  "crates/ciphernode/p2p/src/driver/tests.rs#L294": {
+    "start": 292,
+    "anchor": 294,
     "text": "/// A message arrives before its blobs; a fetch brings them from its publisher.\n#[tokio::test(flavor = \"multi_thread\")]\nasync fn a_broadcast_reaches_every_peer_and_its_blobs_come_on_request() {\n    let [first, second, third] = network().await;\n    let mut peers = [second, third];\n    let message = key(&first, 1);\n    // One copy can go before a peer that just connected is on the topic, and never reach it.\n    heard_by(&first, 1, &mut peers, &message).await;\n    for node in &peers {\n        assert!(message.blobs().iter().all(|blob| !node.blobs.has(blob)));\n        fetch(node, message.clone()).await.unwrap();\n        assert!(message.blobs().iter().all(|blob| node.blobs.has(blob)));\n    }\n}"
   },
-  "crates/ciphernode/p2p/src/driver/tests.rs#L351": {
-    "start": 348,
-    "anchor": 351,
+  "crates/ciphernode/p2p/src/driver/tests.rs#L366": {
+    "start": 363,
+    "anchor": 366,
     "text": "/// After gossip forgot a copy, a relay can send it again; an old copy is not delivered, and\n/// neither is one from far ahead of this node's clock.\n#[tokio::test(flavor = \"multi_thread\")]\nasync fn an_old_or_future_copy_is_not_delivered() {\n    let [first, mut second, _third] = network().await;\n    let message = key(&first, 1);\n    let old = unix_now() - MAX_COPY_AGE - 60;\n    publish(&first, signed_at(message.clone(), 1, old)).await;\n    let ahead = unix_now() + MAX_CLOCK_AHEAD + 60;\n    publish(&first, signed_at(message.clone(), 1, ahead)).await;\n    nothing(&mut second, Duration::from_secs(3)).await;\n    publish(&first, signed(message.clone(), 1, 10)).await;\n    assert_eq!(received(&mut second).await, message);\n}"
   },
-  "crates/ciphernode/p2p/src/driver/tests.rs#L391": {
-    "start": 388,
-    "anchor": 391,
-    "text": "/// Nodes that know only a bootstrap node find each other through it. It does not carry their\n/// messages, so one that arrives shows the two connected.\n#[tokio::test(flavor = \"multi_thread\")]\nasync fn nodes_that_know_only_a_bootstrap_node_find_each_other() {\n    let (bootstrap, _stopped) = P2p::bootstrap(config(9, Vec::new())).await.unwrap();\n    let first = node(1, bootstrap.listening().to_vec()).await;\n    let mut second = node(2, bootstrap.listening().to_vec()).await;\n    let message = key(&first, 1);\n    publish(&first, signed(message.clone(), 1, 10)).await;\n    assert_eq!(received(&mut second).await, message);\n}"
+  "crates/ciphernode/p2p/src/driver/tests.rs#L406": {
+    "start": 403,
+    "anchor": 406,
+    "text": "/// Nodes that know only a bootstrap node find each other through it. It does not carry their\n/// messages, so one that arrives shows the two connected.\n#[tokio::test(flavor = \"multi_thread\")]\nasync fn nodes_that_know_only_a_bootstrap_node_find_each_other() {\n    let (bootstrap, _stopped) = P2p::bootstrap(config(9, Vec::new())).await.unwrap();\n    let first = node(1, bootstrap.listening().to_vec()).await;\n    let mut second = node(2, bootstrap.listening().to_vec()).await;\n    // The bootstrap node takes no messages: the peer on the topic is the other node, found\n    // through it.\n    on_topic(&first, 1).await;\n    let message = key(&first, 1);\n    publish(&first, signed(message.clone(), 1, 10)).await;\n    assert_eq!(received(&mut second).await, message);\n}"
   },
-  "crates/ciphernode/p2p/src/driver/tests.rs#L403": {
-    "start": 400,
-    "anchor": 403,
+  "crates/ciphernode/p2p/src/driver/tests.rs#L421": {
+    "start": 418,
+    "anchor": 421,
     "text": "/// A node takes a message only from an operator its chain reader has named; until then it\n/// neither delivers the message nor passes it on.\n#[tokio::test(flavor = \"multi_thread\")]\nasync fn a_message_from_an_operator_the_node_does_not_know_is_not_taken() {\n    let [first, mut second, _third] = network().await;\n    second.p2p.admit(team([2, 3]));\n    let message = key(&first, 1);\n    publish(&first, signed(message.clone(), 1, 10)).await;\n    nothing(&mut second, Duration::from_secs(3)).await;\n    second.p2p.admit(team(1..=3));\n    publish(&first, signed(message.clone(), 1, 70)).await;\n    assert_eq!(received(&mut second).await, message);\n}"
   },
-  "crates/ciphernode/p2p/src/driver/tests.rs#L535": {
-    "start": 533,
-    "anchor": 535,
+  "crates/ciphernode/p2p/src/driver/tests.rs#L555": {
+    "start": 553,
+    "anchor": 555,
     "text": "/// Operator 2's real proof, shown by a peer it does not name.\n#[tokio::test(flavor = \"multi_thread\")]\nasync fn a_peer_that_shows_the_proof_of_another_peer_gets_nothing_and_is_dropped() {\n    let first = node(1, Vec::new()).await;\n    let dir = tempfile::tempdir().unwrap();\n    let store = FileBlobs::open(dir.path()).unwrap();\n    let copied = proof_of(2, &config(2, Vec::new()));\n    let identity = config(4, first.p2p.listening().to_vec());\n    let (p2p, inbound) = P2p::join(identity, true, copied, store.clone())\n        .await\n        .unwrap();\n    p2p.admit(team(1..=3));\n    let mut impostor = [Node {\n        p2p,\n        inbound,\n        blobs: store.of(e3(1)),\n        store,\n        _dir: dir,\n    }];\n    let message = key(&first, 1);\n    heard_by(&first, 1, &mut impostor, &message).await;\n\n    let result = fetch(&impostor[0], message.clone()).await;\n    assert!(\n        matches!(result, Err(NetworkError::Unavailable)),\n        \"{result:?}\"\n    );\n    assert!(message\n        .blobs()\n        .iter()\n        .all(|blob| !impostor[0].blobs.has(blob)));\n    for _ in 0..60 {\n        if first.p2p.connected() == 0 {\n            return;\n        }\n        tokio::time::sleep(Duration::from_millis(500)).await;\n    }\n    panic!(\"the impostor stayed connected\");\n}"
   },
   "crates/ciphernode/p2p/src/fetcher.rs#L26": {
