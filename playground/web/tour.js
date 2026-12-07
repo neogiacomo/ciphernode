@@ -51,8 +51,9 @@ const DASHBOARD_TOUR = [
   },
   {
     target: "#clock",
-    title: "Virtual time",
+    title: "The console",
     text: [
+      "The console at the bottom drives the world. Its display shows the virtual time, and what Step delivers next.",
       "Time here is virtual. It jumps to whatever is due next, so an hour-long window can pass in one delivery.",
     ],
   },
@@ -80,8 +81,8 @@ const DASHBOARD_TOUR = [
     target: "#heads",
     title: "One lane per operator",
     text: [
-      "The chain is on the left, then one lane per operator. Once the committee is chosen, the lanes follow party order, party 0 first.",
-      "Each card says the operator's role in the focused E3, where it is in the protocol, and its journal and outbox.",
+      "The chain is on the left, then one card per operator. Its badge is its party in the focused E3: P0 aggregates, and a dash means the lottery left it out. The dot says whether it is up.",
+      "The track shows where the node is: ticket, key, shares, roster, keyshare, decryption, done. Once the committee is chosen, the lanes follow party order.",
     ],
   },
   {
@@ -121,6 +122,7 @@ const DASHBOARD_TOUR = [
     title: "Going faster",
     text: [
       "Play delivers one thing after another, at the speed you pick. Run to delivers everything until a milestone of the focused E3: its committee, its key, its plaintext.",
+      "A key that can do nothing now is greyed out: hover it to see why. Start over, on the right, runs this world again from time 0.",
     ],
   },
   {

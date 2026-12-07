@@ -370,6 +370,41 @@ fn an_operator_without_tickets_takes_no_seat_in_later_e3s() {
     assert!(world.committee(1).expect("a committee").contains(&4));
     assert!(!world.tickets(2).contains(&4));
     assert!(!world.committee(2).expect("a committee").contains(&4));
+    // The page reads the operator's balance from the chain's copy.
+    let state = world.state(0);
+    let op = state.operators.iter().find(|op| op.number == 4);
+    assert_eq!(op.map(|op| (op.tickets, op.active)), Some((0, true)));
+}
+
+/// Where operator `number` is with E3 1, on its card's track.
+fn track(world: &World, number: u64) -> Option<(u8, bool)> {
+    let state = world.state(0);
+    let op = state.operators.into_iter().find(|op| op.number == number)?;
+    let mine = op.e3s.into_iter().find(|mine| mine.e3 == 1)?;
+    mine.progress
+        .map(|progress| (progress.step, progress.failed))
+}
+
+#[test]
+fn each_member_moves_along_its_track() {
+    let mut world = world(Setup::default());
+    until(&mut world, Until::Time { at: 5 });
+    assert_eq!(track(&world, 4), Some((0, false)));
+    stage(&mut world, "CommitteeFinalized");
+    let aggregator = party(&world, 0);
+    let roster = Until::Step {
+        input: "Roster".into(),
+        source: Some("announced".into()),
+    };
+    until(&mut world, roster);
+    let dkg = track(&world, aggregator).expect("a member holds the E3");
+    assert!((1..=4).contains(&dkg.0), "{dkg:?}");
+    stage(&mut world, "CiphertextReady");
+    assert_eq!(track(&world, aggregator), Some((5, false)));
+    // The operator the lottery left out holds nothing for the E3 any more.
+    assert_eq!(track(&world, 2), None);
+    ended(&mut world);
+    assert_eq!(track(&world, aggregator), None);
 }
 
 #[test]

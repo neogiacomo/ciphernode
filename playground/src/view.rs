@@ -685,6 +685,87 @@ pub fn phase(node: &Node, e3: &E3Id) -> Option<String> {
     })
 }
 
+/// Where a node is with an E3, as a place on the track its lane's card draws: 0 the ticket, then
+/// the DKG's key (1), shares (2) and roster (3), the decryption key and keyshare (4), the
+/// decryption (5), and the end (6).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Progress {
+    pub step: u8,
+    /// The part of the E3 the step belongs to: `selection`, `dkg`, `decryption` or `end`.
+    pub part: &'static str,
+    /// What the node is doing there, in a few words.
+    pub label: String,
+    /// The node's part of the E3 failed there.
+    pub failed: bool,
+}
+
+/// Where operator `node` is with `e3`, as a place on its card's track, or `None` once it holds no
+/// state for it.
+pub fn progress(node: &Node, e3: &E3Id) -> Option<Progress> {
+    let state = node.e3(e3)?;
+    let at = |step, part, label: &str, failed| Progress {
+        step,
+        part,
+        label: label.into(),
+        failed,
+    };
+    let progress = if let Some(decryption) = &state.decryption {
+        let printed = format!("{decryption:?}");
+        let own = field_variant(&printed, "own").unwrap_or("Waiting");
+        let aggregation = field_variant(&printed, "aggregation").unwrap_or("Idle");
+        match (decryption.failure(), aggregation, own) {
+            (Some(failure), _, _) => at(5, "decryption", &format!("failed: {failure:?}"), true),
+            (None, "Checking", _) => at(5, "decryption", "9 · checking shares", false),
+            (None, "Combining", _) => at(5, "decryption", "9 · combining", false),
+            (None, "Submitted", _) => at(5, "decryption", "9 · plaintext sent", false),
+            (None, _, "Waiting") => at(5, "decryption", "9 · waiting for the ciphertext", false),
+            (None, _, "Making") => at(5, "decryption", "9 · making its share", false),
+            (None, _, "Signing") => at(5, "decryption", "9 · signing its share", false),
+            (None, _, _) => at(5, "decryption", "9 · share sent", false),
+        }
+    } else if let Some(dkg) = &state.dkg {
+        let printed = format!("{dkg:?}");
+        match field_variant(&printed, "phase").unwrap_or("MakingKey") {
+            "Failed" => {
+                let why = dkg
+                    .failure()
+                    .map_or_else(|| "failed".into(), |failure| format!("failed: {failure:?}"));
+                at(1, "dkg", &why, true)
+            }
+            "MakingKey" => at(1, "dkg", "8.1 · making its key", false),
+            "SigningKey" => at(1, "dkg", "8.1 · signing its key", false),
+            "CollectingKeys" => at(1, "dkg", "8.1 · collecting keys", false),
+            "MakingShares" => at(2, "dkg", "8.2 · making shares", false),
+            "SigningShares" => at(2, "dkg", "8.2 · signing shares", false),
+            "Dealt" => at(3, "dkg", "8.3 · dealt, awaiting the roster", false),
+            "MakingDecryptionKey" => at(4, "dkg", "8.5 · making its decryption key", false),
+            "SigningDecryptionKey" => at(4, "dkg", "8.5 · signing its decryption key", false),
+            "DecryptionKeySent" => at(4, "dkg", "8.5 · decryption key sent", false),
+            "KeyshareSent" => at(4, "dkg", "8.6 · keyshare sent", false),
+            "Observing" => at(4, "dkg", "8.5 · outside the roster", false),
+            other => at(1, "dkg", other, false),
+        }
+    } else {
+        let printed = format!("{state:?}");
+        match field_variant(&printed, "selection") {
+            Some("Unseeded") => at(0, "selection", "waiting for the seed", false),
+            Some("Seeded") => at(0, "selection", "ranking with the seed", false),
+            Some("Reading") => at(0, "selection", "reading its eligibility", false),
+            Some("Ticketed") => at(0, "selection", "ticket in", false),
+            _ => at(0, "selection", "selection", false),
+        }
+    };
+    Some(match state.stage {
+        e3_protocol::node::Stage::Complete => at(6, "end", "complete", false),
+        e3_protocol::node::Stage::Failed => Progress {
+            failed: true,
+            label: "the E3 failed".into(),
+            ..progress
+        },
+        _ => progress,
+    })
+}
+
 /// "a", "a and b", "a, b and c".
 pub fn list(items: &[String]) -> String {
     match items {

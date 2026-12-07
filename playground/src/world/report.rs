@@ -187,6 +187,9 @@ pub struct OperatorView {
     pub faulty: bool,
     /// The node takes no new E3.
     pub draining: bool,
+    /// Its ticket balance and activity in the registry.
+    pub tickets: u64,
+    pub active: bool,
     pub lag: UnixSecs,
     pub steps: usize,
     pub snapshot: Option<u64>,
@@ -200,6 +203,8 @@ pub struct OperatorView {
 pub struct OperatorE3 {
     pub e3: u64,
     pub phase: Option<String>,
+    /// Where the node is, as a place on its card's track.
+    pub progress: Option<view::Progress>,
     /// It held the E3, and has let it go.
     pub ended: bool,
     pub party: Option<usize>,
@@ -317,6 +322,8 @@ impl World {
             .values()
             .map(|request| {
                 let phase = op.node().and_then(|node| view::phase(node, &request.e3));
+                // A node that is down stays where it stopped.
+                let progress = node.and_then(|node| view::progress(node, &request.e3));
                 let party = request
                     .committee
                     .as_ref()
@@ -326,6 +333,7 @@ impl World {
                     ended: op.held_e3s.contains(&request.e3)
                         && node.is_some_and(|node| node.e3(&request.e3).is_none()),
                     phase,
+                    progress,
                     party,
                     roster: request
                         .key
@@ -345,6 +353,8 @@ impl World {
             stalled: op.stalled,
             faulty: op.faulty,
             draining: node.is_some_and(Node::draining),
+            tickets: op.tickets,
+            active: op.active,
             lag: op.lag,
             steps: op.journal.len(),
             snapshot: stored.snapshot.as_ref().map(|(seq, _)| *seq),

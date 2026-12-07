@@ -9,9 +9,27 @@ function showTab(tab) {
   renderPanel();
 }
 
+/// Which tabs have something to show, and why the others do not.
+function tabsWithContent() {
+  return {
+    step: null,
+    e3: store.chain.length ? null : "No E3 yet",
+    flight: store.flights.length ? null : "Nothing is in flight",
+  };
+}
+
 function renderPanel() {
+  const empty = tabsWithContent();
+  if (empty[view.tab]) view.tab = "step";
   for (const button of $("tabs").querySelectorAll("button")) {
     button.setAttribute("aria-selected", String(button.value === view.tab));
+    button.disabled = Boolean(empty[button.value]);
+    button.title = empty[button.value] ?? "";
+    if (button.value === "flight") {
+      button.textContent = store.flights.length
+        ? `In flight · ${fmt(store.flights.length)}`
+        : "In flight";
+    }
   }
   const panel = $("panel");
   const show = (nodes) => panel.replaceChildren(...nodes.filter((node) => node));

@@ -158,6 +158,9 @@ pub struct Operator {
     pub lag: UnixSecs,
     pub stalled: bool,
     pub faulty: bool,
+    /// The operator's ticket balance and activity in the registry, as the chain has them.
+    pub tickets: u64,
+    pub active: bool,
     /// Submissions a stalled writer holds: they stay in the outbox.
     held: Vec<(EffectKey, Submission)>,
     /// Effects recovered at the last start, which wait for the reader's first catch-up.
@@ -308,6 +311,8 @@ impl World {
                     lag: 0,
                     stalled: false,
                     faulty: false,
+                    tickets: setup.tickets,
+                    active: true,
                     held: Vec::new(),
                     recovering: None,
                     stopped_as: None,
@@ -1549,7 +1554,19 @@ impl World {
                 (None, outcome.map(|fact| vec![fact]))
             }
             Call::Release { e3 } => (None, self.contracts.release(e3).map(|fact| vec![fact])),
-            Call::Registry { fact, .. } => (None, Ok(vec![fact])),
+            Call::Registry { operator, fact } => {
+                if let Ok(index) = self.index(operator) {
+                    let op = &mut self.operators[index];
+                    match &fact {
+                        ChainFact::TicketBalance { balance, .. } => {
+                            op.tickets = u64::try_from(*balance).unwrap_or(u64::MAX);
+                        }
+                        ChainFact::OperatorActive { active, .. } => op.active = *active,
+                        _ => {}
+                    }
+                }
+                (None, Ok(vec![fact]))
+            }
         };
         let (accepted, reason, facts) = match outcome {
             Ok(facts) => (true, None, facts),

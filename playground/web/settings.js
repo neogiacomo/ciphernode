@@ -16,7 +16,7 @@ const DEFAULT_PREFS = {
     decryption_window: 3600,
   },
   world: { operators: 4, seed: 7, snapshot_every: 10, tickets: 10 },
-  view: { order: "party", refused: true, ticks: true, motion: true },
+  view: { order: "party", refused: true, ticks: true, motion: true, speed: 2 },
 };
 
 /// What each committee size fixes: N members, H dealers in the roster, T + 1 shares to decrypt.
@@ -179,12 +179,52 @@ function choice(value, options, onChange) {
   return select;
 }
 
-function preset(text, handler) {
+/// A preset's button: pressed, and out of reach, while its values are the ones in use.
+function preset(text, handler, inUse = false) {
   const button = el("button", "btn", text);
   button.type = "button";
   button.addEventListener("click", handler);
+  if (inUse) {
+    button.disabled = true;
+    button.setAttribute("aria-pressed", "true");
+    button.title = "In use";
+  }
   return button;
 }
+
+/// Whether `values` already hold every field of `wanted`.
+function holds(values, wanted) {
+  return Object.entries(wanted).every(
+    ([key, value]) => JSON.stringify(values?.[key]) === JSON.stringify(value),
+  );
+}
+
+const NETWORKS = [
+  ["Calm", { latency: { min: 1, max: 1 }, drop: 0, duplicate: 0 }],
+  ["Busy", { latency: { min: 1, max: 5 }, drop: 0, duplicate: 0.1 }],
+  ["Lossy", { latency: { min: 1, max: 3 }, drop: 0.1, duplicate: 0.2 }],
+];
+
+const TIMINGS = [
+  [
+    "All a second",
+    {
+      proving: { min: 1, max: 1 },
+      checking: { min: 1, max: 1 },
+      fetching: { min: 1, max: 1 },
+      inclusion: { min: 1, max: 1 },
+    },
+  ],
+  [
+    "Closer to real",
+    {
+      proving: { min: 60, max: 300 },
+      checking: { min: 5, max: 30 },
+      fetching: { min: 1, max: 5 },
+      inclusion: { min: 12, max: 12 },
+    },
+  ],
+];
 
 function saved(text = "Applied to what is sent from now on.") {
   const status = document.querySelector("#settings-panel .saved");
@@ -236,9 +276,7 @@ function networkSettings() {
   nodes.push(fields);
   const presets = el("div", "presets");
   presets.append(
-    preset("Calm", () => change({ latency: { min: 1, max: 1 }, drop: 0, duplicate: 0 })),
-    preset("Busy", () => change({ latency: { min: 1, max: 5 }, drop: 0, duplicate: 0.1 })),
-    preset("Lossy", () => change({ latency: { min: 1, max: 3 }, drop: 0.1, duplicate: 0.2 })),
+    ...NETWORKS.map(([text, values]) => preset(text, () => change(values), holds(network, values))),
   );
   nodes.push(presets);
 
@@ -282,7 +320,9 @@ function networkSettings() {
   }
   nodes.push(table);
   const heal = el("div", "presets");
-  heal.append(preset("Reset every link", () => change({ links: [] })));
+  const reset = preset("Reset every link", () => change({ links: [] }));
+  able(reset, network.links.length > 0, "Every link is plain already", "Give every operator the network's own link");
+  heal.append(reset);
   nodes.push(heal, el("p", "saved"));
   return nodes;
 }
@@ -311,22 +351,7 @@ function timingSettings() {
   nodes.push(fields);
   const presets = el("div", "presets");
   presets.append(
-    preset("All a second", () =>
-      change({
-        proving: { min: 1, max: 1 },
-        checking: { min: 1, max: 1 },
-        fetching: { min: 1, max: 1 },
-        inclusion: { min: 1, max: 1 },
-      }),
-    ),
-    preset("Closer to real", () =>
-      change({
-        proving: { min: 60, max: 300 },
-        checking: { min: 5, max: 30 },
-        fetching: { min: 1, max: 5 },
-        inclusion: { min: 12, max: 12 },
-      }),
-    ),
+    ...TIMINGS.map(([text, values]) => preset(text, () => change(values), holds(timing, values))),
   );
   nodes.push(presets, el("p", "saved"));
   nodes.push(readMore(BOOK.dkg));
@@ -386,6 +411,7 @@ function termsSettings() {
   request.type = "button";
   request.addEventListener("click", requestE3);
   const defaults = preset("Back to the defaults", () => change({ ...DEFAULT_PREFS.terms }));
+  able(defaults, !holds(terms, DEFAULT_PREFS.terms), "These are the defaults", "Back to the defaults");
   const actions = el("div", "presets");
   actions.append(request, defaults);
   return [

@@ -33,9 +33,14 @@ stopping at each phase on the row where it happens. A first visit offers the tou
   dashed wire is still in flight: it ends in the band below the lanes.
 - **The band.** What is in flight for each lane, in delivery order. Click an item to deliver it
   next, delay it, duplicate it, drop it, or fail a blob fetch.
-- **Lane heads.** Each operator's role in the focused E3, where its DKG or decryption is, its
-  journal and outbox, and its next deadline. **+ E3** in the chain's lane requests another E3; the
-  page follows it once its request lands.
+- **Lane heads.** One card per operator. Its badge is its party in the focused E3 (P0 aggregates;
+  a dash when the lottery left it out), a dot says whether it is up, and a track shows where it is:
+  ticket, key, shares, roster, keyshare, decryption, done. Below are its journal, outbox and next
+  deadline, and flags for its faults and what it published. **+ E3** in the chain's lane requests
+  another E3; the page follows it once its request lands.
+- **The console.** At the bottom: a display with the virtual time and what Step delivers next,
+  then Step, Play and its speed, Run to, and Start over, which runs the same world again from time
+  0 after a second click. A key that can do nothing now is greyed out, and says why on hover.
 - **The inspector.** **Step** tells the selected row in one sentence, then folds the details: what
   came in, what the node did and where each effect went, what the engine committed with the outbox
   after it, and the node's state, rebuilt from its journal. **E3** has the focused E3's stages as a

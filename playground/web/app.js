@@ -208,13 +208,19 @@ function working(on) {
   clearTimeout(busyTimer);
   if (busy > 0) {
     busyTimer = setTimeout(() => {
-      $("next").textContent = "working…";
       document.body.classList.add("busy");
+      renderControls();
+      $("next").textContent = "working…";
     }, 300);
-  } else {
+  } else if (document.body.classList.contains("busy")) {
     document.body.classList.remove("busy");
     renderControls();
   }
+}
+
+/// A command has been running long enough to say so: the console waits for it.
+function blocked() {
+  return document.body.classList.contains("busy");
 }
 
 async function post(command, options) {
@@ -656,14 +662,20 @@ const FLIGHT_WIRE = {
   setting: "other",
 };
 
+/// With more than this in flight, as in a Small committee's DKG, only the selected row's dashed
+/// wires are drawn: hundreds at once hide the rows.
+const PENDING_WIRES = 80;
+
 /// Dashed wires for what is still in flight: from the row that sent it to the foot of its lane.
 function drawPending() {
   const group = $("wires").querySelector(".pending");
   if (!group) return;
   const bottom = view.height + 14;
+  const crowded = store.flights.length > PENDING_WIRES;
   const paths = [];
   for (const flight of store.flights) {
     if (flight.cause === null || flight.cause === undefined) continue;
+    if (crowded && flight.cause !== view.selected && flight.id !== view.selectedFlight) continue;
     const from = view.rowOf.get(flight.cause);
     if (from === undefined) continue;
     const a = point(view.rows[from]);
@@ -736,6 +748,7 @@ function select(id, { scroll = false, tab = "step" } = {}) {
   if (tab) view.tab = tab;
   view.inspection = null;
   markSelection();
+  drawPending();
   renderPanel();
   renderHeads();
   if (scroll && id !== null) reveal(id);
@@ -806,45 +819,97 @@ function renderHeads() {
   );
 }
 
+/// The places on a node's track, and the part of the E3 each belongs to.
+const TRACK = ["ticket", "key", "shares", "roster", "keyshare", "decryption", "done"];
+const PARTS = { selection: [0, 0], dkg: [1, 4], decryption: [5, 5], end: [6, 6] };
+
+/// A row of segments: those before `from` done, those from `from` to `to` current (or failed),
+/// and the rest still ahead. `off` marks every segment as one the node takes no part in.
+function trackBar(names, { from = 0, to = from, failed = false, done = false, off = false } = {}) {
+  const bar = el("div", "track");
+  names.forEach((name, index) => {
+    const seg = el("span", "seg");
+    if (off) seg.classList.add("off");
+    else if (done || index < from) seg.classList.add("done");
+    else if (index <= to) seg.classList.add(failed ? "failed" : "now");
+    bar.append(seg);
+  });
+  bar.title = names.join(" → ");
+  return bar;
+}
+
 function chainCard(selected) {
-  const card = el("div", selected ? "card selected" : "card");
-  const title = el("div", "card-title");
+  const card = el("div", selected ? "card chain-card selected" : "card chain-card");
+  const head = el("div", "node-head");
   const request = el("button", "card-action", "+ E3");
   request.type = "button";
   request.title = "Request another E3, on the terms in Settings";
   request.addEventListener("click", requestE3);
-  title.append(el("span", "card-role", "Chain"), request);
-  card.append(title, el("div", "card-meta", `block ${fmt(store.now)}`));
+  head.append(el("span", "chain-icon", "◆"), el("b", null, "Chain"), request);
+  card.append(head, el("div", "node-meta", `block ${fmt(store.now)}`));
   const focused = focusRequest();
-  if (focused) {
-    card.append(el("div", "card-phase", `E3 ${focused.e3} · ${focused.stage}`));
-    const over = ["Complete", "Failed"].includes(focused.stage);
-    const meta = over
-      ? `${focused.holders.length} nodes still hold it`
-      : `times out after ${fmt(focused.deadline)}`;
-    card.append(el("div", "card-meta", meta));
+  if (!focused) {
+    card.append(el("div", "node-role", "no E3 yet"), trackBar(STAGES, { off: true }));
+    return card;
   }
+  const reached = new Map(focused.stages);
+  const failed = focused.stage === "Failed";
+  const last = STAGES.reduce((at, stage, index) => (reached.has(stage) ? index : at), 0);
+  const stages = failed
+    ? trackBar(STAGES, { from: last + 1, to: last + 1, failed: true })
+    : trackBar(STAGES, { from: last, done: focused.stage === "Complete" });
+  card.append(el("div", "node-role", `E3 ${focused.e3} · ${STAGE_NAMES[focused.stage]}`), stages);
+  const over = ["Complete", "Failed"].includes(focused.stage);
+  const note = over
+    ? `${focused.holders.length || "no"} node${focused.holders.length === 1 ? "" : "s"} still hold it`
+    : `times out after ${fmt(focused.deadline)}`;
+  card.append(el("div", "track-label", note));
   return card;
 }
 
-function role(op, request) {
-  const mine = op.e3s.find((e) => e.e3 === request?.e3);
-  if (!request || !mine) return "";
-  const parts = [];
-  if (mine.party !== null && mine.party !== undefined) {
-    parts.push(`party ${mine.party}`);
-    if (mine.roster) parts.push("roster");
-    if (mine.expelled) parts.push("expelled");
-  } else if (request.committee.length) {
-    parts.push("not selected");
-  } else if (mine.ticket) {
-    parts.push("ticket in");
-  } else {
-    parts.push("candidate");
+/// What the operator is to the focused E3: its badge, and its role in words.
+function standing(op, request, mine) {
+  if (!request) return { badge: ["·", "candidate"], words: "waiting for a request" };
+  if (mine?.party !== null && mine?.party !== undefined) {
+    const words = [mine.party === 0 ? "aggregator" : "member"];
+    if (mine.roster) words.push("roster");
+    if (mine.expelled) words.push("expelled");
+    const kind = mine.expelled ? "expelled" : "member";
+    return { badge: [`P${mine.party}`, kind], words: words.join(" · ") };
   }
-  if (request.key_by === op.number) parts.push("published the key");
-  if (request.plaintext_by === op.number) parts.push("published the plaintext");
-  return parts.join(" · ");
+  if (request.committee.length) return { badge: ["–", "outside"], words: "not selected" };
+  if (op.draining) return { badge: ["·", "candidate"], words: "draining: no ticket" };
+  return { badge: ["·", "candidate"], words: mine?.ticket ? "ticket in" : "candidate" };
+}
+
+/// Where the operator is with the focused E3: its track, and a few words.
+function whereabouts(op, request, mine) {
+  if (!request) return [trackBar(TRACK, { off: true }), el("div", "track-label", "no E3 yet")];
+  const progress = mine?.progress;
+  if (progress) {
+    const [first, last] = PARTS[progress.part] ?? [progress.step, progress.step];
+    const bar = progress.failed
+      ? trackBar(TRACK, { from: first, to: last, failed: true })
+      : trackBar(TRACK, { from: progress.step, done: progress.part === "end" });
+    // A node that is down stays where it stopped, greyed out.
+    if (!op.up) bar.classList.add("frozen");
+    const words = op.up ? progress.label : `stopped at ${progress.label}`;
+    const label = el("div", progress.failed ? "track-label failed" : "track-label", words);
+    label.title = mine.phase ?? words;
+    return [bar, label];
+  }
+  if (mine?.ended && mine.party === null && request.committee.length) {
+    return [trackBar(TRACK, { off: true }), el("div", "track-label", "left out by the lottery")];
+  }
+  if (mine?.ended) {
+    const failed = request.stage === "Failed";
+    const bar = failed
+      ? trackBar(TRACK, { from: TRACK.length - 1, failed: true })
+      : trackBar(TRACK, { done: true });
+    return [bar, el("div", "track-label", failed ? "let the failed E3 go" : "done: let the E3 go")];
+  }
+  const words = op.up ? "holds nothing for it yet" : "down";
+  return [trackBar(TRACK, { off: true }), el("div", "track-label", words)];
 }
 
 function link(number) {
@@ -852,39 +917,59 @@ function link(number) {
 }
 
 function operatorCard(op, selected) {
-  const card = el("div", selected ? "card selected" : "card");
-  const title = el("div", "card-title");
-  const dot = el("span", op.up ? (op.recovering ? "dot recovering" : "dot") : "dot down");
-  dot.title = op.up ? (op.recovering ? "up, catching up with the chain" : "up") : "down";
+  const request = focusRequest();
+  const mine = op.e3s.find((e) => e.e3 === request?.e3);
+  const { badge, words } = standing(op, request, mine);
+  const classes = ["card", "node"];
+  if (selected) classes.push("selected");
+  if (!op.up) classes.push("down");
+  if (badge[1] === "outside") classes.push("outside");
+  const card = el("div", classes.join(" "));
+
+  const head = el("div", "node-head");
+  const party = el("span", `badge-party ${badge[1]}`, badge[0]);
+  party.title =
+    badge[1] === "member" || badge[1] === "expelled"
+      ? `Party ${mine.party} of E3 ${request.e3}: its index in the committee`
+      : words;
   const name = el("button", "card-name", `op ${op.number}`);
   name.type = "button";
   name.title = `${op.address}\nFaults, settings and outbox`;
   name.addEventListener("click", (event) => operatorMenu(op.number, event.currentTarget));
-  title.append(dot, name);
-  card.append(title);
-  const request = focusRequest();
-  const mine = op.e3s.find((e) => e.e3 === request?.e3);
-  const roleText = role(op, request);
-  const roleLine = el("div", "card-role", roleText || " ");
-  roleLine.title = roleText;
-  card.append(roleLine);
-  const phase = !request
-    ? "waiting for a request"
-    : (mine?.phase ?? (mine?.ended ? "let the E3 go" : op.up ? "holds no state for it" : "down"));
-  const phaseLine = el("div", "card-phase", phase);
-  phaseLine.title = phase;
-  card.append(phaseLine);
+  const [state, text] = !op.up
+    ? ["down", "down"]
+    : op.recovering
+      ? ["recovering", "catching up"]
+      : ["", "up"];
+  const status = el("span", `status ${state}`);
+  status.append(el("span", `dot ${state}`), el("span", "word", text));
+  status.title = !op.up
+    ? "Down: gossip to it is lost; it reads what it missed when it starts again"
+    : op.recovering
+      ? "Up, and catching up with the chain before it runs what it still owes"
+      : "Up and running";
+  head.append(party, name, status);
+
+  const role = el("div", "node-role", words);
+  role.title = words;
+  card.append(head, role, ...whereabouts(op, request, mine));
+
   const deadline = op.next_deadline !== null ? ` · ⏱ ${fmt(op.next_deadline)}` : "";
-  const meta = el("div", "card-meta", `step ${op.steps} · outbox ${op.outbox.length}${deadline}`);
-  meta.title = `${op.since_snapshot} journal entries after the snapshot${op.snapshot !== null ? ` taken after step ${op.snapshot}` : ""}`;
+  const meta = el("div", "node-meta", `step ${op.steps} · outbox ${op.outbox.length}${deadline}`);
+  meta.title = `${op.steps} steps journaled; ${op.outbox.length} effects owed in the outbox; ${op.since_snapshot} journal entries after the snapshot${op.snapshot !== null ? ` taken after step ${op.snapshot}` : ""}${op.next_deadline !== null ? `; next deadline at ${fmt(op.next_deadline)}` : ""}`;
   card.append(meta);
+
   const badges = el("div", "badges");
   const own = link(op.number);
-  if (!op.up) badges.append(el("span", "badge fault", "down"));
-  if (op.recovering) badges.append(el("span", "badge chain", "catching up"));
+  if (request?.key_by === op.number) badges.append(el("span", "badge sign", "published the key"));
+  if (request?.plaintext_by === op.number) {
+    badges.append(el("span", "badge sign", "published the plaintext"));
+  }
   if (op.stalled) badges.append(el("span", "badge fault", "writer stalled"));
   if (op.faulty) badges.append(el("span", "badge fault", "cheats"));
   if (op.draining) badges.append(el("span", "badge chain", "draining"));
+  if (!op.active) badges.append(el("span", "badge fault", "inactive"));
+  if (op.tickets === 0) badges.append(el("span", "badge chain", "no tickets"));
   if (op.lag) badges.append(el("span", "badge chain", `reads ${op.lag} s late`));
   if (own?.cut) badges.append(el("span", "badge fault", "cut off"));
   if (own?.latency) badges.append(el("span", "badge chain", `+${own.latency} s link`));
@@ -1001,17 +1086,97 @@ function flightActions(flight) {
 
 // ---- Controls -----------------------------------------------------------------------------
 
+/// The console's icons, drawn in the color of their key's text.
+const ICONS = {
+  step: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5v11L10.5 8z" fill="currentColor"/><rect x="11" y="2.5" width="2.2" height="11" fill="currentColor"/></svg>',
+  play: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11L13 8z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="2.5" width="3" height="11" fill="currentColor"/><rect x="9.5" y="2.5" width="3" height="11" fill="currentColor"/></svg>',
+  run: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3v10L8 8zM8 3v10l6.5-5z" fill="currentColor"/></svg>',
+  restart: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8a4.8 4.8 0 1 0 1.5-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M4.4 1.6v3.2h3.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+};
+
+/// Enables a control or not. A disabled one says why in its tooltip.
+function able(node, on, why, hint) {
+  node.disabled = !on;
+  node.title = on ? hint : why;
+}
+
+/// A request is in flight, and its E3 is on chain once it lands.
+function requesting() {
+  return store.flights.some((flight) => flight.kind === "tx" && flight.name === "RequestE3");
+}
+
+/// Why a "Run to" entry has nothing to run to, or `null` when it has.
+function unreachable(spec, idle) {
+  if (idle) return "Nothing is in flight.";
+  const [kind, value] = spec.split(":");
+  const request = focusRequest();
+  if (kind === "stage" || kind === "ended") {
+    if (!request) return requesting() ? null : "No E3 yet.";
+    if (kind === "ended") {
+      return request.holders.length ? null : `Every node has let E3 ${request.e3} go.`;
+    }
+    if (new Map(request.stages).has(value)) return `E3 ${request.e3} is past it.`;
+    if (["Complete", "Failed"].includes(request.stage)) return `E3 ${request.e3} is over.`;
+  }
+  return null;
+}
+
 function renderControls() {
-  $("now").textContent = fmt(store.now);
-  $("next").textContent =
-    store.next === null
-      ? "nothing in flight"
-      : `next at ${fmt(store.next)} · ${fmt(store.flights.length)} in flight`;
   const idle = store.next === null;
-  $("step").disabled = idle;
-  if (idle && view.playing) stopPlaying();
-  $("play").textContent = view.playing ? "Pause" : "Play";
-  $("play").setAttribute("aria-pressed", view.playing);
+  const waiting = blocked();
+  if (idle && view.playing) {
+    view.playing = false;
+  }
+
+  $("now").textContent = fmt(store.now);
+  const first = store.flights[0];
+  const next = $("next");
+  if (!waiting) {
+    next.textContent = first
+      ? `${flightText(first)} → ${operatorName(first.lane)} · at ${fmt(first.due)}`
+      : "nothing in flight";
+  }
+  next.title = first ? `Step delivers this next: ${first.detail}` : "";
+  $("pending").textContent = idle ? "" : `${fmt(store.flights.length)} in flight`;
+
+  const why = idle ? "Nothing is in flight: nothing to deliver." : "Working…";
+  able(
+    $("step"),
+    !idle && !view.playing && !waiting,
+    view.playing ? "Playing: pause first." : why,
+    "Deliver the next thing in flight (→ or N)",
+  );
+  able(
+    $("play"),
+    view.playing || (!idle && !waiting),
+    why,
+    view.playing ? "Pause (space)" : "Deliver one thing after another (space)",
+  );
+  $("play").setAttribute("aria-pressed", String(view.playing));
+  $("play").querySelector(".key-icon").innerHTML = ICONS[view.playing ? "pause" : "play"];
+  $("play-label").textContent = view.playing ? "Pause" : "Play";
+  able(
+    $("run-button"),
+    !idle && !view.playing && !waiting,
+    view.playing ? "Playing: pause first." : why,
+    "Deliver everything until the focused E3 gets somewhere",
+  );
+  for (const item of $("run-menu").querySelectorAll("[data-run]")) {
+    const reason = unreachable(item.dataset.run, idle);
+    item.disabled = reason !== null;
+    item.title = reason ?? "";
+  }
+  for (const button of $("speed").querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(Number(button.value) === view.speed));
+  }
+  able(
+    $("restart"),
+    !waiting,
+    "Working…",
+    "Run this world again from time 0: the same operators, seed and first E3, with the network and timing as they are now",
+  );
+
   const focus = $("focus");
   const options = store.chain.map((request) => {
     const option = el("option", null, `${request.e3} · ${request.size}`);
@@ -1020,6 +1185,12 @@ function renderControls() {
   });
   focus.replaceChildren(...options);
   if (view.focus !== null) focus.value = view.focus;
+  able(
+    focus,
+    store.chain.length > 1,
+    store.chain.length ? "The only E3 so far: request another with + E3 in the chain's lane" : "No E3 yet",
+    "The E3 the stage strip, the lane order and the cards follow",
+  );
   renderStrip();
 }
 
@@ -1050,13 +1221,14 @@ function renderStrip() {
 }
 
 function stopPlaying() {
+  if (!view.playing) return;
   view.playing = false;
-  $("play").textContent = "Play";
-  $("play").setAttribute("aria-pressed", "false");
+  renderControls();
 }
 
 async function play() {
   if (view.playing) return stopPlaying();
+  if (store.next === null || blocked()) return;
   view.playing = true;
   view.follow = true;
   renderControls();
@@ -1069,11 +1241,37 @@ async function play() {
 }
 
 async function step() {
+  if (store.next === null || view.playing) return null;
   view.follow = true;
   const reply = await send({ op: "step", count: 1 }, { animate: true });
   const last = [...store.events].reverse().find(visible);
   if (reply?.ok && last && view.selected !== null) select(last.id);
   return reply;
+}
+
+/// Runs this world again from time 0, after a second click: the first one arms the key.
+async function startOver() {
+  const key = $("restart");
+  if (store.now > 1 && !key.classList.contains("armed")) {
+    key.classList.add("armed");
+    $("restart-label").textContent = "Sure? Click again";
+    clearTimeout(view.disarm);
+    view.disarm = setTimeout(disarm, 3000);
+    return;
+  }
+  disarm();
+  stopPlaying();
+  const reply = await send({
+    op: "reset",
+    setup: { ...store.setup, network: store.network, timing: store.timing },
+  });
+  if (reply?.ok) toast("The same world again, from time 0.");
+}
+
+function disarm() {
+  clearTimeout(view.disarm);
+  $("restart").classList.remove("armed");
+  $("restart-label").textContent = "Start over";
 }
 
 async function runTo(spec) {
@@ -1192,6 +1390,9 @@ function operatorMenu(number, anchor) {
     ),
     toggle("Drain", op.draining, () => send({ op: "drain", operator: number, on: !op.draining })),
   );
+  // A node takes its drain setting as an input: one that is down cannot.
+  const drain = protocol.lastChild;
+  able(drain, op.up, "It is down: bring it back up first", "Take no new E3, and finish the ones it holds");
   const chain = el("div", "actions");
   chain.append(
     toggle("Stall its writer", op.stalled, () =>
@@ -1200,9 +1401,9 @@ function operatorMenu(number, anchor) {
   );
   for (const secs of [0, 30, 300]) {
     const text = secs ? `reads ${secs} s late` : "reads on time";
-    chain.append(
-      toggle(text, op.lag === secs, () => send({ op: "lag", operator: number, secs })),
-    );
+    const choice = toggle(text, op.lag === secs, () => send({ op: "lag", operator: number, secs }));
+    choice.disabled = op.lag === secs;
+    chain.append(choice);
   }
   const network = el("div", "actions");
   network.append(
@@ -1213,16 +1414,26 @@ function operatorMenu(number, anchor) {
   tickets.type = "number";
   tickets.min = 0;
   tickets.max = 1000;
-  tickets.value = store.setup?.tickets ?? 10;
-  const registry = el("div", "field-inline");
-  registry.append(
-    el("span", null, "Tickets"),
-    tickets,
-    actionButton("Set", () =>
-      send({ op: "registry", operator: number, tickets: Number(tickets.value) }),
-    ),
-    actionButton("Deactivate", () => send({ op: "registry", operator: number, active: false })),
+  tickets.value = op.tickets;
+  const set = actionButton("Set", () =>
+    send({ op: "registry", operator: number, tickets: Number(tickets.value) }),
   );
+  // Set is for a new balance: the one it holds needs no call.
+  const changed = () => {
+    const value = Number(tickets.value);
+    const valid = tickets.value !== "" && Number.isInteger(value) && value >= 0 && value <= 1000;
+    able(set, valid && value !== op.tickets, valid ? `It holds ${op.tickets} already` : "0 to 1,000", `Give it ${value} tickets`);
+  };
+  tickets.addEventListener("input", changed);
+  changed();
+  const active = toggle("Active", op.active, () =>
+    send({ op: "registry", operator: number, active: !op.active }),
+  );
+  active.title = op.active
+    ? "Active: it may hold a seat. Click to deactivate it"
+    : "Inactive: it holds no seat. Click to activate it";
+  const registry = el("div", "field-inline");
+  registry.append(el("span", null, "Tickets"), tickets, set, active);
   const outbox = el("ul", "outbox");
   for (const entry of op.outbox) {
     const item = el("li");
@@ -1496,10 +1707,20 @@ function setUp() {
   $("theme").addEventListener("click", (event) => {
     if (event.target.value) setTheme(event.target.value);
   });
+  for (const node of document.querySelectorAll("[data-icon]")) {
+    node.innerHTML = ICONS[node.dataset.icon];
+  }
   $("step").addEventListener("click", step);
   $("play").addEventListener("click", play);
-  $("speed").addEventListener("change", (event) => (view.speed = Number(event.target.value)));
-  view.speed = Number($("speed").value);
+  $("restart").addEventListener("click", startOver);
+  view.speed = prefs.view.speed ?? 2;
+  $("speed").addEventListener("click", (event) => {
+    if (!event.target.value) return;
+    view.speed = Number(event.target.value);
+    prefs.view.speed = view.speed;
+    savePrefs();
+    renderControls();
+  });
   $("focus").addEventListener("change", (event) => {
     view.focus = Number(event.target.value);
     layout();
@@ -1519,8 +1740,14 @@ function setUp() {
       closePopover();
       panel.hidden = !open;
       button.setAttribute("aria-expanded", String(open));
-      // A long menu scrolls instead of running off the window.
-      if (open) panel.style.maxHeight = `${window.innerHeight - panel.getBoundingClientRect().top - 12}px`;
+      // A long menu scrolls instead of running off the window, above its button or below.
+      if (open) {
+        const box = button.getBoundingClientRect();
+        const room = panel.classList.contains("menu-up")
+          ? box.top - 20
+          : window.innerHeight - box.bottom - 20;
+        panel.style.maxHeight = `${room}px`;
+      }
     });
   }
   for (const button of document.querySelectorAll("[data-run]")) {
@@ -1563,6 +1790,8 @@ function setUp() {
   document.addEventListener("keydown", (event) => {
     if (event.target.closest("input, select, textarea") || event.metaKey || event.ctrlKey) return;
     if (event.altKey || tourActive()) return;
+    // A focused button takes space and Enter itself: the shortcut would act twice.
+    if ((event.key === " " || event.key === "Enter") && event.target.closest("button")) return;
     if (event.key === "Escape") {
       closeMenus();
       closePopover();
@@ -1571,7 +1800,7 @@ function setUp() {
       if (view.selected !== null) select(null);
     } else if (event.key === "ArrowRight" || event.key === "n") {
       event.preventDefault();
-      if (!view.playing) step();
+      step();
     } else if (event.key === " ") {
       event.preventDefault();
       play();
