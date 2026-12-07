@@ -190,10 +190,11 @@ function renderContext(kind, id, item) {
   }
 }
 
-// The book's playground links name its default address. On the published site they go to the
-// playground published beside this explorer, which the page names. When a playground serves this
-// explorer, at /explorer/, they go to that playground, whatever port it took.
-const PLAYGROUND = "http://127.0.0.1:4747/";
+// The book's playground links name the published playground, so they work where the book is read
+// as Markdown. On the published site they go to the playground beside this explorer, which the
+// page names. When a playground serves this explorer, at /explorer/, they go to that playground,
+// whatever port it took.
+const PLAYGROUND = "https://theinterfold.github.io/ciphernode/playground/";
 
 function playgroundLink(target) {
   if (!target.startsWith(PLAYGROUND)) return null;

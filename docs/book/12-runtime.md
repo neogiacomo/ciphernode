@@ -114,7 +114,7 @@ next start runs those still owed after its catch-up.
 
 In the playground:
 
-- [Crash the aggregator in the middle of the DKG](http://127.0.0.1:4747/#scenario/aggregator-crash):
+- [Crash the aggregator in the middle of the DKG](https://theinterfold.github.io/ciphernode/playground/#scenario/aggregator-crash):
   after the restart, the recovered work waits for the chain to catch up.
 
 In the tests:

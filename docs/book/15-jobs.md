@@ -132,10 +132,10 @@ private `kept` space.
 The playground runs the simulator's mock jobs, which give results of the right shape and do no
 cryptography:
 
-- [Slow proofs](http://127.0.0.1:4747/#scenario/slow-proofs): every job that makes a proof takes 2
-  to 10 minutes, and checks take seconds.
-- [A dealer cheats](http://127.0.0.1:4747/#scenario/dealer-cheats): the check of party 1's shares
-  comes back `Fails`.
+- [Slow proofs](https://theinterfold.github.io/ciphernode/playground/#scenario/slow-proofs): every
+  job that makes a proof takes 2 to 10 minutes, and checks take seconds.
+- [A dealer cheats](https://theinterfold.github.io/ciphernode/playground/#scenario/dealer-cheats):
+  the check of party 1's shares comes back `Fails`.
 
 In the tests:
 

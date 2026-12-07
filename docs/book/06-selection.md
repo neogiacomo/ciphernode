@@ -92,10 +92,10 @@ node ranks again in the requests still open.
 
 In the playground:
 
-- [A quiet E3](http://127.0.0.1:4747/#scenario/quiet): the seed, each node's ticket, and the
-  committee they make. Appendix E lists the same ticket order.
-- [An operator drains](http://127.0.0.1:4747/#scenario/operator-drains): operator 4 submits no
-  ticket, and another operator takes its seat.
+- [A quiet E3](https://theinterfold.github.io/ciphernode/playground/#scenario/quiet): the seed, each
+  node's ticket, and the committee they make. Appendix E lists the same ticket order.
+- [An operator drains](https://theinterfold.github.io/ciphernode/playground/#scenario/operator-drains):
+  operator 4 submits no ticket, and another operator takes its seat.
 
 In the tests:
 

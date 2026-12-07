@@ -127,8 +127,9 @@ Identity comes from the source, not from when something arrives (D6):
 
 In the playground:
 
-- [A quiet E3](http://127.0.0.1:4747/#scenario/quiet): step, and select any row. The inspector shows
-  the input, the effects the step returned, and what the engine committed with them.
+- [A quiet E3](https://theinterfold.github.io/ciphernode/playground/#scenario/quiet): step, and
+  select any row. The inspector shows the input, the effects the step returned, and what the engine
+  committed with them.
 
 In the tests:
 

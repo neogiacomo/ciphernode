@@ -149,8 +149,8 @@ trust its RPC, and it is not built.
 ## See it run
 
 The playground models the contracts instead of running this adapter. In
-[The key publisher's writer stalls](http://127.0.0.1:4747/#scenario/writer-stalls), party 0 cannot
-reach the chain: its calls stay in its outbox, and the next member publishes the key.
+[The key publisher's writer stalls](https://theinterfold.github.io/ciphernode/playground/#scenario/writer-stalls),
+party 0 cannot reach the chain: its calls stay in its outbox, and the next member publishes the key.
 
 The tests implement the two traits between this logic and alloy in memory: [`Rpc`], what the reader
 needs from a chain node, and [`Account`], what the writer needs from the account.

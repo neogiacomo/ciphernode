@@ -140,11 +140,12 @@ operator key:
 
 In the playground:
 
-- [A lossy network and a Micro committee](http://127.0.0.1:4747/#scenario/lossy-micro): a tenth of
-  the messages are lost and a fifth arrive twice. Re-sending makes up for them.
-- [A member is down through the DKG](http://127.0.0.1:4747/#scenario/member-down) and
-  [The network splits](http://127.0.0.1:4747/#scenario/network-split): gossip to one member never
-  arrives.
+- [A lossy network and a Micro committee](https://theinterfold.github.io/ciphernode/playground/#scenario/lossy-micro):
+  a tenth of the messages are lost and a fifth arrive twice. Re-sending makes up for them.
+- [A member is down through the DKG](https://theinterfold.github.io/ciphernode/playground/#scenario/member-down)
+  and
+  [The network splits](https://theinterfold.github.io/ciphernode/playground/#scenario/network-split):
+  gossip to one member never arrives.
 
 In the tests:
 

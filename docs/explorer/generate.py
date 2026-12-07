@@ -27,7 +27,10 @@ ITEM_KEYWORD = re.compile(r"\b(fn|impl|struct|enum|trait|mod|const|static|type|u
 CHAR_LITERAL = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'])'")
 RAW_STRING = re.compile(r"b?r(#*)\"")
 # A book link that starts one of the playground's scenarios, which its page defines.
-SCENARIO_LINK = re.compile(r"http://127\.0\.0\.1:4747/#scenario/([\w-]+)")
+# The book links to the published playground, which the explorer swaps for the one beside it.
+PLAYGROUND_URL = "https://theinterfold.github.io/ciphernode/playground/"
+SCENARIO_LINK = re.compile(re.escape(PLAYGROUND_URL) + r"#scenario/([\w-]+)")
+FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)$")
 PLAYGROUND_PAGE = ROOT / "playground/web/app.js"
 GUIDE = HERE / "guide.js"
 # The playground's links to a section of the book: `link("08-dkg", "2-shares", …)` in its view of
@@ -95,15 +98,30 @@ def book_pages():
     return pages
 
 
+def fenced_lines(text):
+    """Each line of a page, and whether it is fenced code, its fences included. A fence of backticks
+    or tildes is closed only by one of the same character, at least as long, with nothing after it."""
+    fence = None
+    for line in text.splitlines():
+        marker = FENCE.match(line)
+        if fence is None:
+            # A backtick fence's info string has no backticks, or the line is inline code.
+            opens = marker and not (marker[1][0] == "`" and "`" in marker[2])
+            fence = marker[1] if opens else None
+            yield line, bool(opens)
+        else:
+            closes = marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence)
+            if closes and not marker[2].strip():
+                fence = None
+            yield line, True
+
+
 def book_links():
     """Every link in the book as (page, label, target), from inline links and reference definitions,
     outside fenced code."""
     for path in sorted((ROOT / "docs/book").glob("*.md")):
-        prose, fenced = [], False
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.lstrip().startswith("```"):
-                fenced = not fenced
-            prose.append("" if fenced or line.lstrip().startswith("```") else line)
+        text = path.read_text(encoding="utf-8")
+        prose = ["" if fenced else line for line, fenced in fenced_lines(text)]
         for i, line in enumerate(prose):
             definition = DEFINITION.match(line)
             if not definition:
@@ -214,16 +232,22 @@ def code_snippets():
             if len(lines) <= WHOLE_FILE_LINES:
                 found[key] = {"start": 1, "text": "\n".join(lines)}
             continue
-        first = int(anchor[1]) - 1
+        # A line, or a range of lines, that the file has: L0, a range backwards, or one past the
+        # end would show nothing, or less than it says.
+        first, last = int(anchor[1]), int(anchor[2] or anchor[1])
+        if not 1 <= first <= last <= len(lines):
+            stale.append(f"{page}: [{label}] points to {key}, not a line or range of its {len(lines)}")
+            continue
+        first -= 1
         name = symbol(label)
-        if first >= len(lines) or (name and not re.search(rf"\b{name}\b", lines[first])):
-            line = lines[first].strip() if first < len(lines) else "past the end of the file"
+        if name and not re.search(rf"\b{name}\b", lines[first]):
+            line = lines[first].strip()
             stale.append(f"{page}: [{label}] points to {key}, which is not `{name}`: {line}")
             continue
         start = first
         while start > 0 and re.match(r"\s*(///|#!?\[)", lines[start - 1]):
             start -= 1
-        end = int(anchor[2]) - 1 if anchor[2] else item_end(lines, first)
+        end = last - 1 if anchor[2] else item_end(lines, first)
         item = lines[start : end + 1]
         # A method keeps its line numbers but not the indentation of its impl block.
         indent = min((len(line) - len(line.lstrip()) for line in item if line.strip()), default=0)
@@ -233,25 +257,27 @@ def code_snippets():
 
 
 def missing_scenarios():
-    """Every book link to a playground scenario that the playground's page does not define."""
+    """Every book link to a playground scenario that the playground's page does not define, or that
+    goes to another playground than the published one."""
     source = PLAYGROUND_PAGE.read_text(encoding="utf-8")
     listing = re.search(r"^const SCENARIOS = \[(.*?)^\];", source, re.S | re.M)
     known = set(re.findall(r'^\s*id: "([\w-]+)",', listing[1], re.M)) if listing else set()
     page = PLAYGROUND_PAGE.relative_to(ROOT)
-    return [
-        f"{name}: [{label}] starts the scenario `{link[1]}`, which {page} does not define"
-        for name, label, target in book_links()
-        if (link := SCENARIO_LINK.fullmatch(target)) and link[1] not in known
-    ]
+    problems = []
+    for name, label, target in book_links():
+        link = SCENARIO_LINK.fullmatch(target)
+        if not link and "#scenario/" in target:
+            problems.append(f"{name}: [{label}] starts a scenario at {target}, not at {PLAYGROUND_URL}")
+        elif link and link[1] not in known:
+            problems.append(f"{name}: [{label}] starts the scenario `{link[1]}`, which {page} does not define")
+    return problems
 
 
 def section_anchors(text):
     """The anchors the explorer gives a page's headings, GitHub's way: lower case, punctuation
     dropped, spaces as hyphens, and a repeated heading numbered."""
-    anchors, seen, fenced = set(), {}, False
-    for line in text.splitlines():
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
+    anchors, seen = set(), {}
+    for line, fenced in fenced_lines(text):
         heading = None if fenced else re.match(r"#{1,6}\s+(.*)$", line)
         if not heading:
             continue
@@ -288,6 +314,38 @@ def missing_sections():
     return problems
 
 
+def missing_book_targets():
+    """Every link from a page of the book to a page or a section the book does not have, and every
+    two reference labels on a page that Markdown takes for one: it matches them without case."""
+    book = ROOT / "docs/book"
+    pages = {page: section_anchors(item["text"]) for page, item in book_pages().items()}
+    problems, labels = [], {}
+    for name, label, target in book_links():
+        url = urlsplit(target)
+        if url.scheme or url.netloc:
+            continue
+        path = (book / unquote(url.path)).resolve() if url.path else book / name
+        if not path.is_relative_to(book):
+            continue
+        if not path.exists():
+            problems.append(f"{name}: [{label}] links to {target}, which the book does not have")
+        elif url.fragment and path.suffix == ".md":
+            if url.fragment not in pages.get(path.stem.lower(), set()):
+                problems.append(f"{name}: [{label}] links to {target}, not a section of {path.name}")
+    for path in sorted(book.glob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        for line, fenced in fenced_lines(text):
+            definition = None if fenced else DEFINITION.match(line)
+            if not definition:
+                continue
+            label = definition[1]
+            key = (path.name, " ".join(label.split()).casefold())
+            if key in labels and labels[key] != label:
+                problems.append(f"{path.name}: [{label}] and [{labels[key]}] are one label to Markdown")
+            labels.setdefault(key, label)
+    return problems
+
+
 def snippet_order(key):
     """By file, then by line, so a diff of snippets.js follows the files."""
     path, _, fragment = key.partition("#")
@@ -306,7 +364,7 @@ def main():
     parser.add_argument("--check", action="store_true", help="report stale data without writing")
     args = parser.parse_args()
     snippets, stale = code_snippets()
-    stale += missing_scenarios() + missing_sections()
+    stale += missing_scenarios() + missing_sections() + missing_book_targets()
     if stale:
         parser.exit(1, "Links that no longer point at what they name:\n" + "\n".join(stale) + "\n")
     workspace = {"crates": workspace_crates(), "chapters": book_chapters()}

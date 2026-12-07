@@ -11,7 +11,8 @@ Operator 2 was not selected. Party 0 aggregated every phase; parties 0 and 1 for
 Times are virtual seconds. Gossip, fetches and job answers take one second in this run; `Signed`
 comes back in the same second as `Sign`.
 
-To step through this run yourself, open [A quiet E3](http://127.0.0.1:4747/#scenario/quiet) in the
+To step through this run yourself, open
+[A quiet E3](https://theinterfold.github.io/ciphernode/playground/#scenario/quiet) in the
 playground. It starts this same world, and a playground test checks its aggregator against this
 table, second for second, up to the key's publication.
 

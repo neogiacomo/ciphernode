@@ -175,16 +175,16 @@ counted different votes can accept the same roster.
 
 In the playground:
 
-- [A quiet E3](http://127.0.0.1:4747/#scenario/quiet): the eight steps, from the finalized committee
-  to the published key.
-- [A member is down through the DKG](http://127.0.0.1:4747/#scenario/member-down): the roster forms
-  without it.
-- [The key publisher's writer stalls](http://127.0.0.1:4747/#scenario/writer-stalls): its call stays
-  in its outbox, and another member publishes the key.
-- [Slow proofs](http://127.0.0.1:4747/#scenario/slow-proofs): proofs take minutes, and the DKG
-  stretches over its window.
-- [A Small committee](http://127.0.0.1:4747/#scenario/small-committee): 19 members, a roster of 14
-  dealers.
+- [A quiet E3](https://theinterfold.github.io/ciphernode/playground/#scenario/quiet): the eight
+  steps, from the finalized committee to the published key.
+- [A member is down through the DKG](https://theinterfold.github.io/ciphernode/playground/#scenario/member-down):
+  the roster forms without it.
+- [The key publisher's writer stalls](https://theinterfold.github.io/ciphernode/playground/#scenario/writer-stalls):
+  its call stays in its outbox, and another member publishes the key.
+- [Slow proofs](https://theinterfold.github.io/ciphernode/playground/#scenario/slow-proofs): proofs
+  take minutes, and the DKG stretches over its window.
+- [A Small committee](https://theinterfold.github.io/ciphernode/playground/#scenario/small-committee):
+  19 members, a roster of 14 dealers.
 
 In the tests:
 

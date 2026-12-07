@@ -124,8 +124,8 @@ lookups, does not subscribe to the topic, offers no blobs, and needs no chain an
 
 The playground models the network instead of running this adapter: each gossip message goes to every
 peer, with the delays, losses and splits you choose. In
-[The network splits](http://127.0.0.1:4747/#scenario/network-split), party 2 keeps running on the
-far side of a split, and its messages never cross.
+[The network splits](https://theinterfold.github.io/ciphernode/playground/#scenario/network-split),
+party 2 keeps running on the far side of a split, and its messages never cross.
 
 These tests start real nodes in one process, connected over loopback QUIC:
 

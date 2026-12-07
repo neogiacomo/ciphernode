@@ -120,9 +120,9 @@ because its chunks are sent after the chain logs it.
 
 In the playground:
 
-- [The requester never computes](http://127.0.0.1:4747/#scenario/no-ciphertext): the key is
-  published but no ciphertext comes. The nodes mark the E3 failed in turns, settle it, and let it
-  go.
+- [The requester never computes](https://theinterfold.github.io/ciphernode/playground/#scenario/no-ciphertext):
+  the key is published but no ciphertext comes. The nodes mark the E3 failed in turns, settle it,
+  and let it go.
 
 In the tests:
 

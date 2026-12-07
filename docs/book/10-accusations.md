@@ -128,8 +128,9 @@ prove nothing ([`run_accusation`]).
 
 In the playground:
 
-- [A dealer cheats](http://127.0.0.1:4747/#scenario/dealer-cheats): party 1 deals shares whose C2a
-  proof fails. Step on to the accusation, the votes and the slash proposal.
+- [A dealer cheats](https://theinterfold.github.io/ciphernode/playground/#scenario/dealer-cheats):
+  party 1 deals shares whose C2a proof fails. Step on to the accusation, the votes and the slash
+  proposal.
 
 In the tests:
 
