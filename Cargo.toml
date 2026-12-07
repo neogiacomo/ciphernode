@@ -9,6 +9,7 @@ members = [
   "crates/ciphernode/jobs",
   "crates/ciphernode/node",
   "crates/testing/sim",
+  "playground",
 ]
 resolver = "3"
 
@@ -98,15 +99,9 @@ libp2p = { version = "=0.56.0", features = [
   "cbor"
 ]}
 
-# Debug tests recover and sign many operator signatures (the v2 simulator runs whole committees);
-# optimized curve and hash crates make them about six times faster.
-[profile.dev.package.k256]
-opt-level = 3
-[profile.dev.package.ecdsa]
-opt-level = 3
-[profile.dev.package.elliptic-curve]
-opt-level = 3
-[profile.dev.package.crypto-bigint]
-opt-level = 3
-[profile.dev.package.tiny-keccak]
+# Debug tests recover and sign many operator signatures, and the v2 simulator runs whole committees
+# through serialization, hashing and the store. Optimized dependencies make the simulator's tests
+# about twice as fast as optimizing only the curve and hash crates did. The workspace's own crates
+# stay unoptimized, for debugging.
+[profile.dev.package."*"]
 opt-level = 3

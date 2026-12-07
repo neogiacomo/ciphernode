@@ -69,13 +69,13 @@ Compare _convicted_. (10)
 
 **Keyshare.** A roster member's public-key share with its C1 proof, for the key aggregator. (8)
 
-**N, H, T.** The committee's size, the roster's size and the threshold. T + 1 shares decrypt. (1)
+**N, H, T.** The committee's size, the roster's size and the threshold. T + 1 shares decrypt. (8, 9)
 
 **Node fold.** One recursive proof of all of a roster member's own DKG proofs. (8)
 
 **Note.** A typed explanation of a step, for the operator. (16)
 
-**Operator.** The account a node acts as: an address, and the key that signs for it. (1)
+**Operator.** The account a node acts as: an address, and the key that signs for it. (6, 7)
 
 **Outbox.** The effects that are not finished yet, kept in the store. (4)
 
@@ -101,7 +101,8 @@ holds the E3. (11)
 
 **Stage.** Where the chain says an E3 is. (1)
 
-**Standing.** Whether this node's operator is active and listed now. (6, 16)
+**Standing.** Whether this node's operator is active and listed now (6, 16). At a start, also where
+the operator stands with the release the chain requires (16).
 
 **Ticket.** An operator's entry in the lottery for a committee. (6)
 

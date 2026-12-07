@@ -190,10 +190,31 @@ function renderContext(kind, id, item) {
   }
 }
 
+// The book's playground links name its default address. On the published site they go to the
+// playground published beside this explorer, which the page names. When a playground serves this
+// explorer, at /explorer/, they go to that playground, whatever port it took.
+const PLAYGROUND = "http://127.0.0.1:4747/";
+
+function playgroundLink(target) {
+  if (!target.startsWith(PLAYGROUND)) return null;
+  const rest = target.slice(PLAYGROUND.length);
+  const published = document.documentElement.dataset.playground;
+  if (published) return new URL(published, location.href).href + rest;
+  const served = location.protocol === "http:" && location.pathname.startsWith("/explorer/");
+  return served ? `${location.origin}/${rest}` : target;
+}
+
+// The masthead's link to the playground goes where the book's do.
+for (const link of document.querySelectorAll(".playground-home")) {
+  link.href = playgroundLink(link.href);
+}
+
 // Book links are relative to docs/book/. A page of the book opens here; anything else in the
 // repository opens on GitHub.
 function bookLink(target, page) {
   if (target.startsWith("#")) return `#book/${page}/${target.slice(1)}`;
+  const playground = playgroundLink(target);
+  if (playground) return playground;
   const base = "https://repository.invalid/docs/book/";
   const url = new URL(target, base);
   if (url.origin !== new URL(base).origin) return target;
@@ -211,9 +232,131 @@ let shownPage = null;
 function renderPage(id, item) {
   if (shownPage === id) return;
   shownPage = id;
+  closeCode(false);
   const links = { link: (target) => bookLink(target, id), code: crateLink };
   byId("reader").replaceChildren(renderMarkdown(item.text, links));
+  for (const link of byId("reader").querySelectorAll("a[href]")) {
+    // Every scenario opens in the same playground tab, the one the playground's own page names.
+    if (link.hash.startsWith("#scenario/")) link.target = "e3-playground";
+    if (!snippetKey(link)) continue;
+    link.setAttribute("aria-controls", "code-panel");
+    link.setAttribute("aria-expanded", "false");
+  }
 }
+
+// A link from the book into this repository shows its code beside the text, when generate.py
+// copied it into snippets.js: the item on the linked line, or a short file. A modified click, and
+// any other link, still goes to GitHub.
+const FOLDED_LINES = 40;
+const codePanel = byId("code-panel");
+let shownCode = null;
+
+function snippetKey(link) {
+  const href = link.getAttribute("href") ?? "";
+  const key = href.startsWith(repository) ? href.slice(repository.length) : null;
+  return key && Object.hasOwn(snippets, key) ? key : null;
+}
+
+// One array of text and token spans per line. A token can span lines, as a block comment does.
+function codeLines(parts) {
+  const lines = [[]];
+  for (const part of parts) {
+    const text = typeof part === "string" ? part : part.textContent;
+    text.split("\n").forEach((piece, i) => {
+      if (i) lines.push([]);
+      if (!piece) return;
+      if (typeof part === "string") {
+        lines.at(-1).push(piece);
+      } else {
+        const token = part.cloneNode(false);
+        token.textContent = piece;
+        lines.at(-1).push(token);
+      }
+    });
+  }
+  return lines;
+}
+
+function renderCode(key, all) {
+  const snippet = snippets[key];
+  const lines = snippet.text.split("\n");
+  // Folding a few lines would hide less than the button takes.
+  const count = all || lines.length <= FOLDED_LINES + 10 ? lines.length : FOLDED_LINES;
+  const source = lines.slice(0, count).join("\n");
+  const parts = key.split("#")[0].endsWith(".rs") ? highlightRust(source) : [source];
+  byId("code-body").replaceChildren(
+    ...codeLines(parts).map((tokens, i) => {
+      const line = element("span", "code-line", "");
+      line.append(...tokens);
+      line.dataset.line = snippet.start + i;
+      if (snippet.start + i === snippet.anchor) line.classList.add("is-anchor");
+      return line;
+    }),
+  );
+  const more = byId("code-more");
+  more.hidden = count === lines.length;
+  more.textContent = `Show all ${lines.length} lines`;
+}
+
+// The text beside the panel reflows. Keep the link where the reader saw it, and above a bottom sheet.
+function keepInView(link, top) {
+  window.scrollBy(0, link.getBoundingClientRect().top - top);
+  const panel = codePanel.getBoundingClientRect();
+  const visible = codePanel.hidden || panel.left > 0 ? innerHeight : panel.top;
+  const bottom = link.getBoundingClientRect().bottom;
+  if (bottom > visible - 12) window.scrollBy(0, bottom - visible + 48);
+}
+
+function showCode(key, link) {
+  const snippet = snippets[key];
+  const path = key.split("#")[0];
+  const count = snippet.text.split("\n").length;
+  const end = snippet.start + count - 1;
+  const top = link.getBoundingClientRect().top;
+  shownCode?.link.setAttribute("aria-expanded", "false");
+  shownCode = { key, link };
+  link.setAttribute("aria-expanded", "true");
+  byId("code-title").textContent = link.textContent;
+  byId("code-where").textContent =
+    `${path} · ${count === 1 ? `line ${snippet.start}` : `lines ${snippet.start}–${end}`}`;
+  byId("code-github").href = `${repository}${path}#L${snippet.start}${count > 1 ? `-L${end}` : ""}`;
+  renderCode(key, false);
+  byId("code-view").scrollTo(0, 0);
+  codePanel.hidden = false;
+  document.body.classList.add("code-open");
+  keepInView(link, top);
+  byId("code-title").focus({ preventScroll: true });
+}
+
+function closeCode(returnFocus) {
+  if (!shownCode) return;
+  const { link } = shownCode;
+  const top = link.getBoundingClientRect().top;
+  shownCode = null;
+  link.setAttribute("aria-expanded", "false");
+  codePanel.hidden = true;
+  document.body.classList.remove("code-open");
+  if (!link.isConnected) return;
+  keepInView(link, top);
+  if (returnFocus) link.focus({ preventScroll: true });
+}
+
+byId("reader").addEventListener("click", (event) => {
+  const link = event.target.closest("a[aria-controls='code-panel']");
+  const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+  if (!link || modified || event.button !== 0) return;
+  event.preventDefault();
+  if (shownCode?.link === link) closeCode(true);
+  else showCode(snippetKey(link), link);
+});
+byId("code-close").addEventListener("click", () => closeCode(true));
+byId("code-more").addEventListener("click", () => {
+  renderCode(shownCode.key, true);
+  byId("code-view").focus({ preventScroll: true });
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && shownCode) closeCode(true);
+});
 
 function kicker(kind, item) {
   if (kind === "crate") return `Crate / ${item.role}`;
@@ -243,6 +386,7 @@ function render() {
     byId("external").hidden = true;
     renderPage(id, item);
   } else {
+    closeCode(false);
     renderMap(kind, id, item);
     renderContext(kind, id, item);
   }

@@ -244,9 +244,9 @@ async fn heard_by(publisher: &Node, signer: u64, nodes: &mut [Node], message: &P
         publish(publisher, signed(message.clone(), signer, copy)).await;
         for index in std::mem::take(&mut waiting) {
             let wait = Duration::from_millis(250);
-            let heard = tokio::time::timeout(wait, nodes[index].inbound.next()).await;
-            if !matches!(heard, Ok(Some(_))) {
-                waiting.push(index);
+            match tokio::time::timeout(wait, nodes[index].inbound.next()).await {
+                Ok(Some(heard)) => assert_eq!(&heard, message),
+                _ => waiting.push(index),
             }
         }
         if waiting.is_empty() {
@@ -278,11 +278,12 @@ async fn nothing(node: &mut Node, within: Duration) {
 /// A message arrives before its blobs; a fetch brings them from its publisher.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_broadcast_reaches_every_peer_and_its_blobs_come_on_request() {
-    let [first, mut second, mut third] = network().await;
+    let [first, second, third] = network().await;
+    let mut peers = [second, third];
     let message = key(&first, 1);
-    publish(&first, signed(message.clone(), 1, 10)).await;
-    for node in [&mut second, &mut third] {
-        assert_eq!(received(node).await, message);
+    // One copy can go before a peer that just connected is on the topic, and never reach it.
+    heard_by(&first, 1, &mut peers, &message).await;
+    for node in &peers {
         assert!(message.blobs().iter().all(|blob| !node.blobs.has(blob)));
         fetch(node, message.clone()).await.unwrap();
         assert!(message.blobs().iter().all(|blob| node.blobs.has(blob)));

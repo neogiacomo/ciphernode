@@ -22,16 +22,16 @@ pub trait Machine: Serialize + DeserializeOwned {
 The machine reads no clock, draws no randomness, holds no key and does no I/O. Time arrives as the
 `now` of each step. A signature, a random value, a chain log, a peer message and the result of a
 computation all arrive as inputs. Whatever the machine wants done in the world, it returns as an
-effect, which is plain data. [`Node`] implements the trait for the production protocol.
+effect, which is plain data. [`Node`] implements the trait for the protocol (D8).
 
-Three things follow from this, and they are the reasons for the design:
+Three things follow, and they are the reasons for the design:
 
 1. **Recovery is replay.** If every input is written down with its time, the same inputs give the
    same state again after a crash.
 2. **Tests need no world.** A test feeds inputs and compares effects. A whole committee runs in one
    process with a made-up clock.
-3. **Side effects are visible.** A protocol request to write to the chain, send a message or sign
-   something is an effect that can be stored, repeated and stopped.
+3. **Side effects are visible.** A request to write to the chain, send a message or sign something
+   is an effect that can be stored, repeated and stopped.
 
 ## The loop
 
@@ -44,9 +44,24 @@ Three things follow from this, and they are the reasons for the design:
         └──────────────────── results come back as inputs ──────────────────────────┘
 ```
 
-The [`Engine`] wraps the machine. For each input it writes the input, the new effects and (now and
-then) a snapshot of the state in one store transaction, and only then lets the effects run (chapter
+The [`Engine`] wraps the machine. For each input it writes the input, the new effects and, now and
+then, a snapshot of the state in one store transaction, and only then lets the effects run (chapter
 4). The loop itself is [`runtime::run`] (chapter 12).
+
+## What it replaced
+
+The earlier node was a set of actix actors on an event bus. This one was written beside it, with no
+compatibility layer between them (D1). The decision log ends with the problems that led to the
+rewrite; these are the main ones.
+
+| Earlier node                                                                                     | This node                                                                                    |
+| ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| One enum of 99 variants was the log record, the bus message, the gossip payload and the job call | Separate inputs, effects and wire messages                                                   |
+| Many recovery records beside actor snapshots; a flag told each actor not to act during replay    | One transaction per step; replay only rebuilds the state                                     |
+| A job request was a durable event, and a large gate removed the duplicates replay made           | A job is an effect in the outbox; its result is an input                                     |
+| The bus waited up to 30 s for a slow consumer, then dropped the event                            | Bounded queues; durable effects, best-effort gossip with re-sends                            |
+| Actors in a map keyed by strings; their order of registration mattered                           | One struct per E3 with typed phases                                                          |
+| Each consumer checked the sender of a peer message itself                                        | The network checks the envelope signer; each handler checks the signatures its message needs |
 
 ## The crates
 
@@ -74,51 +89,20 @@ Dependencies point to what changes less:
             └─────── e3-node ─┘                           the only crate that knows them all
 ```
 
-The three adapters depend on `e3-protocol` (for its types) and on `e3-blobs`, never on each other
-and never on the engine. `e3-sim` uses the protocol, the engine and the jobs, and replaces the chain
-and the network with code of its own. The workspace's [`Cargo.toml`](../../Cargo.toml) lists the
-members; Appendix D maps the dependencies to their roles.
+The adapters never depend on each other or on the engine. Each protocol capability is one module of
+`e3-protocol`: [`selection.rs`], [`dkg/`], [`decryption/`], [`accusation/`], and [`e3.rs`] for
+deadlines and failures. The work it asks for is in the matching module of `e3-jobs`.
 
-## What it replaced
+## How the code reads
 
-The earlier node was a set of actix actors on an event bus. The decision log ends with the problems
-that led to the rewrite; these are the main ones.
-
-| Earlier node                                                                                     | v2                                                                                           |
-| ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| One enum of 99 variants was the log record, the bus message, the gossip payload and the job call | Separate inputs, effects and wire messages                                                   |
-| Many recovery records beside actor snapshots; a flag told each actor not to act during replay    | One transaction per step; replay only rebuilds the state                                     |
-| A job request was a durable event, and a large gate removed the duplicates replay made           | A job is an effect in the outbox; its result is an input                                     |
-| The bus waited up to 30 s for a slow consumer, then dropped the event                            | Bounded queues; durable effects, best-effort gossip with re-sends                            |
-| Actors in a map keyed by strings; their order of registration mattered                           | One struct per E3 with typed phases                                                          |
-| Each consumer checked the sender of a peer message itself                                        | The network checks the envelope signer; each handler checks the signatures its message needs |
-
-## Rules that shape the code
-
-The decision log opens with eight rules for v2 code. Three of them explain what you will see when
-you open a file:
+The decision log opens with eight rules for the code. Three explain what you will see in a file:
 
 - **Colocate by capability.** A machine, its wire messages, its rules and its tests are in one
   module. To learn the DKG you read `dkg/`, not five layers.
-- **Explicit over implicit.** A phase is an enum with an exhaustive `match`. You will not find
-  string keys or flags that must be set in the right order.
+- **Explicit over implicit.** A phase is an enum with an exhaustive `match`, not string keys or
+  flags that must be set in the right order.
 - **Comments state facts outside the code.** A comment tells you what the chain, a contract or
-  libp2p does. It does not repeat the code. Read the comments: they are the specification.
-
-## Where each capability lives
-
-| Capability             | Rules, in `e3-protocol`           | Work, in `e3-jobs`     | I/O it needs                               |
-| ---------------------- | --------------------------------- | ---------------------- | ------------------------------------------ |
-| Selection              | [`selection.rs`], [`registry.rs`] | none                   | chain reader, chain writer                 |
-| DKG                    | [`dkg/`]                          | [`jobs/dkg.rs`]        | network, chain writer                      |
-| Decryption             | [`decryption/`]                   | [`jobs/decryption.rs`] | availability reader, network, chain writer |
-| Accusations            | [`accusation/`]                   | [`jobs/accusation.rs`] | network, chain writer                      |
-| Deadlines and failures | [`e3.rs`]                         | none                   | chain writer                               |
-
-## Why it is this way
-
-- The node was rewritten beside the earlier one, with no compatibility layer between them (D1).
-- The node's whole protocol state is one deterministic machine with one journal (D8).
+  libp2p does, not what the code does. The comments are the specification.
 
 ## Read the code
 
@@ -136,13 +120,9 @@ Previous: [1. What a ciphernode does](01-what-a-ciphernode-does.md) · [Contents
 [`Engine`]: ../../crates/ciphernode/engine/src/lib.rs#L140
 [`runtime::run`]: ../../crates/ciphernode/node/src/runtime.rs#L156
 [`selection.rs`]: ../../crates/protocol/src/selection.rs
-[`registry.rs`]: ../../crates/protocol/src/registry.rs
 [`dkg/`]: ../../crates/protocol/src/dkg/
 [`decryption/`]: ../../crates/protocol/src/decryption/
 [`accusation/`]: ../../crates/protocol/src/accusation/
 [`e3.rs`]: ../../crates/protocol/src/e3.rs
-[`jobs/dkg.rs`]: ../../crates/ciphernode/jobs/src/dkg.rs
-[`jobs/decryption.rs`]: ../../crates/ciphernode/jobs/src/decryption.rs
-[`jobs/accusation.rs`]: ../../crates/ciphernode/jobs/src/accusation.rs
 [`protocol/src/lib.rs`]: ../../crates/protocol/src/lib.rs
 [`node/src/lib.rs`]: ../../crates/ciphernode/node/src/lib.rs

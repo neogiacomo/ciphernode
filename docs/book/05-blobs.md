@@ -6,13 +6,13 @@
 ## Why
 
 A Small committee's DKG handles hundreds of proofs. Inline, they would put megabytes into every
-snapshot. The machine can check a member's proof signature without reading the proof bytes: the
-signed payload binds their Keccak-256 hash, the public inputs, the chain, the E3 and the proof type.
-The verifier still needs the actual bytes.
+snapshot. The machine does not need the bytes anyway: it can check a member's proof signature
+without them, because the signed payload binds the proof's Keccak-256 hash, its public inputs, the
+chain, the E3 and the proof type. Only the verifier needs the bytes.
 
 So a large payload is a [`BlobRef`]: the Keccak-256 hash of the bytes and their length. A proof in
-the machine's state is a [`ZkProof`]: a `BlobRef` to the proof bytes, plus the public inputs. Only
-the jobs, the network and the chain writer ever read the bytes.
+the machine's state is a [`ZkProof`]: a `BlobRef` to the proof bytes, plus the public inputs (D17).
+Only the jobs, the network and the chain writer ever read the bytes.
 
 ## Three spaces
 
@@ -26,12 +26,26 @@ One store, [`BlobStore`], has three spaces ([`Space`]) that do not mix:
 
 A sealed secret has its own reference type, [`SealedRef`]. It has the same two fields as a
 `BlobRef`, and it is a different type on purpose: no peer message has a field of that type, so no
-message can name a secret, and the only way out of the store for the network, [`BlobStore::serve`],
-reads the public space alone.
+message can name a secret. The only way out of the store for the network, [`BlobStore::serve`],
+reads the public space alone (D42), and the network also checks that the requester is on the E3's
+committee (chapter 14).
 
-## One copy per E3
+[`FileBlobs`] stores the spaces on disk for a node; [`MemoryBlobs`] keeps them in memory for tests,
+the simulator and bootstrap nodes.
 
-Every method takes the E3 the bytes belong to. On disk ([`FileBlobs`]):
+## When a reference means the bytes are here
+
+[`FileBlobs::write`] writes a partial file, syncs it, renames it and syncs the folder. A job returns
+its result only after its blobs are written. A peer announcement has the opposite order: the node
+can journal `Announced` with a reference it has never downloaded. `Peer` is the input that says the
+blobs are here; `Fetched` does the same for the ciphertext.
+
+A public or sealed read checks the bytes against their hash ([`FileBlobs::read_named`]). On a
+mismatch the store removes the file and reports corruption; the next read reports it missing.
+
+## One folder per E3
+
+Every method takes the E3 the bytes belong to, and each E3 has its own folder:
 
 ```text
 <data dir>/blobs/
@@ -41,53 +55,22 @@ Every method takes the E3 the bytes belong to. On disk ([`FileBlobs`]):
     └── kept/<key>
 ```
 
-If two E3s have the same bytes, each keeps its own copy. This costs disk and buys a simple rule:
-when the node no longer needs that E3's work, its folder can go independently.
+Two E3s with the same bytes keep two copies. That costs disk and buys a simple rule: when the node
+no longer needs an E3's work, its folder can go on its own (D22).
 
-## When a reference means the bytes are here
-
-[`FileBlobs::write`] writes a partial file, syncs it, renames it and syncs the folder. A job returns
-its result only after its blobs are written. A peer announcement has the opposite order: the node
-can journal `Announced` with a reference it has never downloaded. `Peer` is the input that says the
-blobs are here; `Fetched` does the same for the ciphertext from the availability layer.
-
-A public or sealed read checks the bytes against their hash ([`FileBlobs::read_named`]). On a
-mismatch the store removes the file and reports corruption; the next read reports it missing.
-
-## Closing an E3
-
-[`BlobStore::close`] ends an E3's storage in three steps: it waits for the writes under way, deletes
-the folder, and refuses every later write for that E3 for as long as the process runs ([`Closing`]).
-The refusal matters because a job or a fetch can still finish after its E3 ended, and its bytes must
-not come back.
-
-The runtime closes an E3 right after the step in which its work ended ([`Node::working`] no longer
-lists it). At a start it deletes what is left of E3s the machine no longer works on ([`sweep`]).
-Deleting the folder removes the node's stored key share: it is a sealed blob of that E3.
-
-## Who uses the store
-
-| User             | What it does                                                                                         |
-| ---------------- | ---------------------------------------------------------------------------------------------------- |
-| Jobs             | Read inputs, write results, seal secrets, keep seeds and proofs, through one E3's view ([`E3Blobs`]) |
-| The network      | Serves public blobs to committee members; stores the blobs it fetches                                |
-| The chain writer | Reads proof bytes, the committee key and the plaintext to build calldata                             |
-| The runtime      | Stores the fetched ciphertext; closes and sweeps                                                     |
-
-There are two implementations: [`FileBlobs`] for a node, and [`MemoryBlobs`] for tests, the
-simulator and bootstrap nodes.
-
-## Why it is this way
-
-- Proof bytes are blobs (D17).
-- Of the three spaces, only public blobs can be served (D42). The network also checks that the
-  requester belongs to the E3's committee (chapter 14).
-- Each E3 keeps its own blobs, and the node closes them when the E3's work ends (D22).
+[`BlobStore::close`] does that in three steps: it waits for the writes under way, deletes the
+folder, and refuses every later write for that E3 for as long as the process runs ([`Closing`]). The
+refusal matters because a job or a fetch can finish after its E3 ended, and its bytes must not come
+back. The runtime closes an E3 right after the step in which its work ended ([`Node::working`] no
+longer lists it), and at a start it deletes what is left of E3s the machine no longer works on
+([`sweep`]). Deleting the folder also removes the node's stored key share, a sealed blob of that E3.
+A deletion that fails is only logged, as a warning, and the node goes on: until a later start's
+sweep deletes the folder, the sealed share stays on disk.
 
 ## Read the code
 
 1. [`BlobRef`] and [`SealedRef`]: two types with the same fields, and the comment that says why.
-2. [`BlobStore`]: read the comments on `serve` and `close`.
+2. [`BlobStore`]: the comments on `serve` and `close`.
 3. [`FileBlobs::write`] and [`FileBlobs::read_named`].
 4. [`Closing`]: how a close waits for writers and then refuses them.
 
@@ -109,7 +92,6 @@ Previous: [4. Durability](04-durability.md) · [Contents](README.md) · Next:
 [`BlobStore`]: ../../crates/state/blobs/src/lib.rs#L39
 [`BlobStore::serve`]: ../../crates/state/blobs/src/lib.rs#L45
 [`BlobStore::close`]: ../../crates/state/blobs/src/lib.rs#L54
-[`E3Blobs`]: ../../crates/state/blobs/src/lib.rs#L78
 [`Closing`]: ../../crates/state/blobs/src/lib.rs#L116
 [`Space`]: ../../crates/state/blobs/src/lib.rs#L181
 [`MemoryBlobs`]: ../../crates/state/blobs/src/lib.rs#L201

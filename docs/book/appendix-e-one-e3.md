@@ -11,6 +11,10 @@ Operator 2 was not selected. Party 0 aggregated every phase; parties 0 and 1 for
 Times are virtual seconds. Gossip, fetches and job answers take one second in this run; `Signed`
 comes back in the same second as `Sign`.
 
+To step through this run yourself, open [A quiet E3](http://127.0.0.1:4747/#scenario/quiet) in the
+playground. It starts this same world, and a playground test checks its aggregator against this
+table, second for second, up to the key's publication.
+
 ## Party 0: a roster member, and the aggregator
 
 | Time              | Input                                                                                     | Effects returned                                                                    | See      |
@@ -113,6 +117,6 @@ For the delivery rules behind the trace, read [`Sim::act`] and [`Sim::submit`].
 
 Previous: [Appendix D. Dependencies](appendix-d-dependencies.md) · [Contents](README.md)
 
-[`Sim::act`]: ../../crates/testing/sim/src/lib.rs#L308
-[`Sim::submit`]: ../../crates/testing/sim/src/lib.rs#L368
-[`Sim::schedule_tick`]: ../../crates/testing/sim/src/lib.rs#L473
+[`Sim::act`]: ../../crates/testing/sim/src/lib.rs#L310
+[`Sim::submit`]: ../../crates/testing/sim/src/lib.rs#L370
+[`Sim::schedule_tick`]: ../../crates/testing/sim/src/lib.rs#L475

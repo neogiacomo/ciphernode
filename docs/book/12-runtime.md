@@ -3,10 +3,29 @@
 > **Part IV · The shell.** One loop applies inputs one at a time. Everything slow runs in a task of
 > its own and reports back to the loop.
 
-## The loop
+## Where it starts
+
+The runtime is the part of the node that touches the world. It feeds the engine its inputs and
+carries out the effects, as in the loop of chapter 2. The launch (chapter 16) builds it, and it runs
+until the node stops.
+
+## What the node has to decide
+
+- **In what order to apply inputs.** The machine takes one input at a time, while proofs, calls and
+  downloads take seconds to hours.
+- **How long to keep trying.** An effect can fail for a while, and must stop once nothing owes it.
+- **What to do with work recovered after a restart.** The chain may have moved on while the node was
+  away.
+- **When to give up.** Some failures leave a node that only looks alive.
+
+## The design
+
+### The loop
 
 [`runtime::run`] owns the engine. It drains its local queue first, then waits for a channel event, a
-deadline or an inbox message. The four kinds of [`Event`] are:
+deadline or an inbox message. It is plain tokio tasks and bounded channels, with no task waiting for
+another in a cycle (D3). The earlier node was actix actors on one event bus, whose live fan-out
+could wait 30 seconds, hold the bus, and then drop the event. The four kinds of [`Event`]:
 
 | Event             | Comes from                                                     | The loop calls                                                 |
 | ----------------- | -------------------------------------------------------------- | -------------------------------------------------------------- |
@@ -23,30 +42,17 @@ deadline or an inbox message. The four kinds of [`Event`] are:
  immediate effects (Sign, Note) and drain ──▶ local queue ────────┘
 ```
 
-The timer does not send on the channel: [`next_event`] waits for either a channel event or the
-deadline and constructs the tick locally.
+After every input it applied, the loop tells the network first if the step changed whom it should
+deal with ([`Admission`]), since a step can announce a blob that a peer asks for at once. Then it
+starts the step's effects ([`Effects::dispatch`]), stops the running work the machine no longer owes
+([`Effects::stop_ended`]), and deletes the blobs of E3s whose work ended in this step.
 
-After every input it applied, the loop does four things, in this order:
+Peer messages do not use the channel. They wait in the network's [`Inbox`], bounded per sender
+(chapter 14), and the loop takes one when it is ready and classifies it against the state as it is
+now ([`Node::classify`], D44). A message that classifies as `Drop` or `Full` ends there, with no
+journal entry.
 
-1. If the step changed who the network should deal with, it tells the network first ([`Admission`]).
-   A step can announce a blob, and a peer may ask for that blob at once.
-2. It starts the step's effects ([`Effects::dispatch`]).
-3. It stops the running work that the machine no longer owes ([`Effects::stop_ended`]).
-4. It deletes the blobs and proving files of E3s whose work ended in this step.
-
-The loop timestamps each committed step with [`runtime::now`]. Recovery passes that recorded time
-back to the machine.
-
-## Peer messages wait until the loop is ready
-
-Peer messages do not use the channel. They wait in the network's [`Inbox`], which is bounded per
-sender (chapter 14). The loop takes one message at a time, when it is ready for one, and classifies
-it against the state as it is now ([`Node::classify`]). A message that classifies as `Drop` or
-`Full` ends there: no journal entry, and at most one log line a minute for each of those outcomes.
-
-The swarm can keep processing traffic while the loop is busy; a full inbox can refuse a delivery.
-
-## Carrying out effects
+### Carrying out effects
 
 | Effect            | How it runs                                            | If it fails                                                   |
 | ----------------- | ------------------------------------------------------ | ------------------------------------------------------------- |
@@ -59,88 +65,64 @@ The swarm can keep processing traffic while the loop is busy; a full inbox can r
 | `FetchBlobs`      | a task around the network's fetch                      | it answers `FetchFailed`                                      |
 | `ReadEligibility` | a task with the read's own time limit                  | it answers "not known"                                        |
 
-Retries here are not patches for unknown faults. Each loop retries one named thing (a job, the
-chain, the availability layer) for as long as the machine owes the effect, and step 3 above ends it.
+Each retry loop retries one named thing for as long as the machine owes the effect, and stopping the
+work ends it (chapter 11, D41). Every task is remembered under its E3, with its scope, a handle to
+abort it and, for a job, a cancel flag that reaches the blocking work ([`Task`]). Aborting a tokio
+task does not stop a blocking thread or a child process, so the flag is what stops a prover.
 
-Every started task is remembered under its E3, with its scope, a handle to abort it and, for a job,
-a cancel flag that reaches the blocking work ([`Task`]). Aborting a tokio task does not stop a
-blocking thread or a child process, so the flag is what stops a prover.
+Jobs wait for a place ([`Slots`]). Jobs that make proofs have their own places, because one can run
+for hours and hold gigabytes; checks have another set, because deadlines wait on them: a key check
+must finish before the key cutoff and does not queue behind a proof ([`Work::proves`]). A job keeps
+its place until its blocking work has really ended.
 
-### Places for jobs
-
-Jobs are the heavy work, and two limits keep them in check ([`Slots`]):
-
-- **Jobs that make proofs** have their own places. A proof under the secure parameters can run for
-  hours and hold gigabytes.
-- **Checks** use a separate set of places. A job that both computes shares and makes their proofs
-  uses a proof place.
-
-The split exists because deadlines wait on checks: a key check must finish before the key cutoff,
-and does not queue for a proof place ([`Work::proves`]). A job keeps its place until its blocking
-work has really ended, so a cancelled job still counts and a stop can wait for it.
-
-## The first catch-up
+### The first catch-up
 
 After a restart the outbox holds effects from the last run. The loop keeps them aside until the
 chain reader has read every confirmed block and sends [`Event::CaughtUp`]. Then, once:
 
-1. **It checks that it read the whole registry.** Operators come from logs, and nothing else tells a
-   node that it missed some. So the reader also reads the registry's operator count at the same
-   block. If the reader has reached at least the journal's position and the counts differ, the node
-   stops and says how to repair it. A provider behind the journal cannot support that comparison.
-2. **It runs the recovered effects that the machine still owes**, and acknowledges the others. An E3
-   may have completed or failed while the node was away.
+1. **It checks that it read the whole registry** (D59). Operators come only from logs, so the reader
+   also reads the registry's operator count at the same block. If the counts differ, the node stops
+   and says how to repair it.
+2. **It runs the recovered effects the machine still owes**, and acknowledges the others (D54).
 3. **It lifts an old drain setting**, if this start did not ask to drain.
 4. **It starts the nonce keeper**, which frees transactions that no call drives any more (chapter
    13).
 
-## Essential tasks
+### Essential tasks
 
-Some tasks must run for as long as the node does: the chain reader ([`read_chain`]), the operator
-refresh ([`refresh_each_window`]) and the nonce keeper. They are supervised together. If one of them
-ends or panics, or the network's inbox closes, the loop returns an error and the process ends. A
-process supervisor can restart a node. Nothing can repair a node that runs on without its chain
-reader.
+The chain reader ([`read_chain`]), the operator refresh ([`refresh_each_window`]) and the nonce
+keeper must run as long as the node does. If one ends or panics, or the network's inbox closes, the
+loop returns an error and the process ends: a supervisor can restart a node, but nothing repairs one
+that runs on without its chain reader. The reader is strict only at a start. Until the first
+catch-up, an RPC node that gives nothing for the startup timeout ends the process; after it, the
+reader waits out any outage ([`Startup`]).
 
-The reader is strict only at a start. Until the first catch-up, a chain node that gives nothing for
-the startup timeout ends the process, because this RPC node may never serve what the node needs.
-After it, the reader waits out any outage ([`Startup`]).
+### Stopping
 
-## Stopping
-
-A stop runs in a fixed order:
-
-1. The essential tasks are aborted. They produce inputs, and nothing new should start.
-2. Every effect task is stopped, and jobs are cancelled.
-3. The loop waits up to 5 seconds for cancelled jobs. If one still holds its place, shutdown logs
-   that and continues.
-4. The network says goodbye to its peers.
-5. On a clean stop, the engine writes its checkpoint (chapter 4).
-
-Unfinished effects remain in the outbox; the next start runs those still owed after catch-up.
-
-## Why it is this way
-
-- tokio tasks and bounded channels, no actix; no task waits for another in a cycle (D3).
-- An effect says how long it is owed, and essential tasks are supervised (D41).
-- Admission is one read-only rule before the journal (D44).
-- Recovered work waits for the chain (D54). A node shows that it read the whole registry (D59).
+A stop aborts the essential tasks, so nothing new starts, then stops every effect task and cancels
+the jobs, waiting up to 5 seconds for them. The network says goodbye to its peers, and on a clean
+stop the engine writes its checkpoint (chapter 4). Unfinished effects stay in the outbox, and the
+next start runs those still owed after its catch-up.
 
 ## Read the code
 
-1. [`runtime::run`]: read the `loop` first, then the setup above it.
+1. [`runtime::run`]: the `loop` first, then the setup above it.
 2. [`Effects::dispatch`]: one arm per effect.
 3. [`Effects::run`]: a job's whole life, with its place, its retries and its cancel flag.
-4. [`read_chain`] and [`Startup`]: the reader task and its three startup states.
 
 ## See it run
 
+In the playground:
+
+- [Crash the aggregator in the middle of the DKG](http://127.0.0.1:4747/#scenario/aggregator-crash):
+  after the restart, the recovered work waits for the chain to catch up.
+
+In the tests:
+
 - [`recovered_work_waits_for_the_first_catch_up`]
 - [`a_node_that_read_fewer_operators_than_the_registry_lists_ends`]
-- [`a_reader_that_panics_ends_the_node`] and [`a_network_that_stops_ends_the_node`]
+- [`a_reader_that_panics_ends_the_node`]
 - [`an_outage_after_the_first_catch_up_does_not_end_the_node`]
-- [`the_drain_setting_reaches_the_machine`]
-- [`slots_are_idle_once_every_job_has_let_go`]
 
 ---
 
@@ -148,11 +130,9 @@ Previous: [11. Endings](11-endings.md) · [Contents](README.md) · Next:
 [13. The chain adapter](13-chain.md)
 
 [`runtime::run`]: ../../crates/ciphernode/node/src/runtime.rs#L156
-[`next_event`]: ../../crates/ciphernode/node/src/runtime.rs#L474
 [`Event`]: ../../crates/ciphernode/node/src/runtime.rs#L143
 [`Event::CaughtUp`]: ../../crates/ciphernode/node/src/runtime.rs#L151
 [`refresh_each_window`]: ../../crates/ciphernode/node/src/runtime.rs#L433
-[`runtime::now`]: ../../crates/ciphernode/node/src/runtime.rs#L502
 [`Startup`]: ../../crates/ciphernode/node/src/runtime.rs#L511
 [`read_chain`]: ../../crates/ciphernode/node/src/runtime.rs#L535
 [`Slots`]: ../../crates/ciphernode/node/src/effects.rs#L82
@@ -166,11 +146,8 @@ Previous: [11. Endings](11-endings.md) · [Contents](README.md) · Next:
 [`Inbox`]: ../../crates/ciphernode/p2p/src/inbox.rs#L57
 [`recovered_work_waits_for_the_first_catch_up`]:
   ../../crates/ciphernode/node/src/runtime/tests.rs#L232
-[`the_drain_setting_reaches_the_machine`]: ../../crates/ciphernode/node/src/runtime/tests.rs#L350
 [`a_reader_that_panics_ends_the_node`]: ../../crates/ciphernode/node/src/runtime/tests.rs#L395
-[`a_network_that_stops_ends_the_node`]: ../../crates/ciphernode/node/src/runtime/tests.rs#L407
 [`a_node_that_read_fewer_operators_than_the_registry_lists_ends`]:
   ../../crates/ciphernode/node/src/runtime/tests.rs#L429
 [`an_outage_after_the_first_catch_up_does_not_end_the_node`]:
   ../../crates/ciphernode/node/src/runtime/tests.rs#L566
-[`slots_are_idle_once_every_job_has_let_go`]: ../../crates/ciphernode/node/src/effects.rs#L465

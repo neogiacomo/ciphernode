@@ -7,15 +7,21 @@ description = "Deterministic simulator for the v2 node: virtual time, crashes, a
 repository.workspace = true
 publish = false
 
+[features]
+default = ["real-jobs"]
+# The real jobs: threshold BFV, with the job runner's placeholder proofs. Without them the crate
+# has only the mock jobs, and builds for the browser, where the playground runs it.
+real-jobs = ["dep:e3-crypto", "dep:e3-jobs", "dep:tokio"]
+
 [dependencies]
-e3-crypto = { workspace = true }
+e3-crypto = { workspace = true, optional = true }
 e3-engine = { workspace = true }
-e3-jobs = { workspace = true, features = ["testing"] }
+e3-jobs = { workspace = true, features = ["testing"], optional = true }
 e3-protocol = { workspace = true, features = ["testing"] }
 alloy-primitives = { workspace = true }
 rand = { workspace = true }
 rand_chacha = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, optional = true }
 
 [dev-dependencies]
 e3-committee = { workspace = true }

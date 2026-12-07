@@ -27,18 +27,20 @@ Part III and Part IV do not depend on each other.
 | To change the code                             | Chapter 17, then the chapter of your area |
 | One fact                                       | The appendices                            |
 
-The chapters share one shape: the idea, how it works, why it is this way (with the decisions behind
-it), a short list of code to read in order, and tests that show the rules at work. The reading lists
-matter. The code has good comments, and the book is a map to them, not a replacement.
+Chapters 6 to 17 share one shape: where the work starts, the questions the node has to answer, the
+design that answers them, with its decisions cited where they apply, a short list of code to read in
+order, and what shows it at work: a scenario in the playground, then the tests. Chapters 1 to 5 set
+up the vocabulary the others use, more briefly. The reading lists matter. The code has good
+comments, and the book is a map to them, not a replacement.
 
 ## Contents
 
 **Part I · Orientation**
 
-1. [What a ciphernode does](01-what-a-ciphernode-does.md). The service, the contracts, the stages of
-   an E3, the numbers N, H and T, and the proofs C0 to C7.
+1. [What a ciphernode does](01-what-a-ciphernode-does.md). What the node reads from the contracts
+   and asks of them, the stages of an E3, and where each problem is handled.
 2. [One machine, many adapters](02-one-machine.md). The design in one chapter: a pure state machine,
-   an engine around it, and one crate per kind of I/O.
+   an engine around it, one crate per kind of I/O, and what it replaced.
 
 **Part II · The core**
 
@@ -60,17 +62,18 @@ matter. The code has good comments, and the book is a map to them, not a replace
 
 **Part IV · The shell**
 
-12. [The runtime](12-runtime.md). The loop, the effects, and how the node starts and stops work.
+12. [The runtime](12-runtime.md). The loop, the effects, the first catch-up, and how the node stops
+    work.
 13. [The chain adapter](13-chain.md). Logs in as facts, transactions out, and the operator's
     account.
 14. [The network adapter](14-network.md). Gossip, blobs, and the bounds on both.
-15. [The jobs](15-jobs.md). The cryptography and the proofs.
+15. [The jobs](15-jobs.md). The cryptography and the proofs, and why a job can safely run twice.
 16. [Starting, stopping, operating](16-operating.md). Preflight, the data directory, upgrades, and
     what the node tells its operator.
 
 **Part V · Confidence**
 
-17. [Testing](17-testing.md). The test layers, the pinned bytes and the simulator.
+17. [Testing](17-testing.md). The test layers, the pinned bytes, the simulator and the playground.
 
 **Appendices**
 
@@ -83,10 +86,13 @@ matter. The code has good comments, and the book is a map to them, not a replace
 
 ## Conventions
 
-- **Links into the code** look like [`Node::step`] and go to the line where that name is defined.
-  Line numbers are those of commit `bb6bd0e`. If the code has moved since, search for the name.
+- **Links into the code** look like [`Node::step`] and go to the line where that name is defined. CI
+  checks that each line still names it (chapter 17).
+- **Links into the playground** look like
+  [A dealer cheats](http://127.0.0.1:4747/#scenario/dealer-cheats). Each sets up one scenario and
+  pauses. Start the playground first: `cargo run -p e3-playground`.
 - **`D44`** means decision 44 of the decision log. Appendix A lists them all.
-- **N, H and T** are a committee's size, its roster's size and its threshold (chapter 1).
+- **N, H and T** are a committee's size, its roster's size and its threshold.
 - **"The chain"** in a protocol chapter means the confirmed logs this node has read, in order,
   together with the contract reads that complete them.
 - **"This node"** is the one whose code you are reading. **"A member"** is any node on the E3's

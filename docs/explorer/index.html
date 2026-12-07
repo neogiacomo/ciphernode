@@ -8,7 +8,8 @@
       content="Explore Ciphernode v2's crates, protocol concepts, and the chapters that explain them."
     />
     <title>Architecture explorer · Ciphernode v2</title>
-    <link rel="icon" href="data:," />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="mask-icon" href="favicon.svg" color="#3a5e3c" />
     <script>
       // Pick the theme before the first paint: the reader's choice, otherwise the system's.
       {
@@ -24,6 +25,7 @@
     <script defer src="workspace.js"></script>
     <script defer src="guide.js"></script>
     <script defer src="book.js"></script>
+    <script defer src="snippets.js"></script>
     <script defer src="markdown.js"></script>
     <script defer src="explorer.js"></script>
   </head>
@@ -38,6 +40,9 @@
         <div class="masthead-tools">
           <a class="book-home" href="#book/readme">
             Read the book <span aria-hidden="true">→</span>
+          </a>
+          <a class="book-home playground-home" href="http://127.0.0.1:4747/" target="e3-playground">
+            Playground <span aria-hidden="true">↗</span>
           </a>
           <div id="theme" class="theme" role="group" aria-label="Theme">
             <button type="button" value="light">Light</button>
@@ -152,5 +157,21 @@
         </article>
       </div>
     </main>
+
+    <aside id="code-panel" class="code-panel" aria-labelledby="code-title" hidden>
+      <header class="code-head">
+        <div class="code-bar">
+          <span class="eyebrow">Source</span>
+          <a id="code-github" class="source-link" target="_blank" rel="noopener">GitHub ↗</a>
+          <button id="code-close" class="code-close" type="button" aria-label="Close the source">
+            ×
+          </button>
+        </div>
+        <h2 id="code-title" tabindex="-1"></h2>
+        <p id="code-where" class="code-where"></p>
+      </header>
+      <pre id="code-view" class="code-view" tabindex="0"><code id="code-body"></code></pre>
+      <button id="code-more" class="code-more" type="button" hidden></button>
+    </aside>
   </body>
 </html>

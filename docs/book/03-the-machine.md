@@ -24,9 +24,16 @@ Node
 └─ draining     the operator's choice to take no new E3
 ```
 
-An [`E3`] is a plain struct inside the map. Its three sub-machines are `Option`s that chain facts
-create: nothing can start a DKG except the chain's finalized committee, and nothing can start a
-decryption except the chain's published key. A peer message never creates an E3.
+An [`E3`] is a plain struct inside the map. Its sub-machines are `Option`s that chain facts create:
+nothing but the chain's finalized committee starts a DKG, and nothing but the chain's published key
+starts a decryption. A peer message never creates an E3.
+
+Nothing in the state depends on the world. The crate reads no clock and has no randomness: time and
+random values arrive as inputs (D4, D5). It does not link tokio, libp2p or redb, it uses ordered
+maps and sets where iteration order matters, and it holds references to sealed secrets, never the
+secrets (chapter 5). The simulator checks this all the time: each simulated node runs beside a copy
+of its machine that never crashes, and both must return the same effects for every input (chapter
+17).
 
 ## One step
 
@@ -34,19 +41,15 @@ decryption except the chain's published key. A peer message never creates an E3.
 
 1. **The drain setting**, if that is the input, so that the deadlines below already obey it.
 2. **Every deadline that has passed** by `now` ([`Node::pass_deadlines`]): calls the node owes the
-   chain, DKG cutoffs, aggregator budgets, accusation windows, re-sends, eligibility reads left
-   without an answer, held messages that waited too long, and E3s whose last reason to stay has
-   lapsed.
+   chain, DKG cutoffs, aggregator budgets, accusation windows, re-sends, unanswered eligibility
+   reads, held messages that waited too long, and E3s whose last reason to stay has lapsed.
 3. **The input itself.**
 4. It returns the effects of steps 2 and 3, in that order.
 
-Step 2 comes before step 3 for a reason. The runtime supplies an [`Input::Tick`] at the machine's
-[`Node::next_deadline`], but a timer can fire late. If deadlines were applied only by ticks, a late
-tick would let an input through that should have been too late. Because every input first applies
-the deadlines, a late tick cannot extend a cutoff. It can delay an action: a re-send, for example,
-waits until some input wakes the machine. A peer's key whose check finishes at or after the cutoff
-does not count, whether or not the cutoff's tick came first ([`Dkg::key_checked`] finds key
-collection already closed).
+Deadlines come first for a reason (D11). The runtime supplies an [`Input::Tick`] at the machine's
+[`Node::next_deadline`], but a timer can fire late. If only ticks applied deadlines, a late tick
+would let through an input that should have been too late. Because every input first applies the
+deadlines, a late tick cannot extend a cutoff; it can only delay an action, such as a re-send.
 
 ## Inputs
 
@@ -80,14 +83,14 @@ The protocol can ask the runtime to do eight things ([`Effect`]):
 | `Submit`          | the chain writer          | nothing: the calls have landed, are already applied or are obsolete (chapter 13) |
 | `Note`            | the log and the note feed | nothing                                                                          |
 
-The first five have an **answer**: an input that the machine waits for. The last three only
-**finish**. A writer acknowledgement does not advance the E3. The machine learns of an on-chain
-stage change through the reader, even if another node made the call.
+The first five have an **answer**, an input the machine waits for. The last three only **finish**. A
+writer's acknowledgement does not advance the E3: the machine learns of a stage change through the
+reader, even when another node made the call.
 
 ## Make, sign, send
 
-The machine holds no signing key and draws no randomness. A new signed contribution usually takes
-three steps:
+The machine holds no signing key, so signatures are effects too (D9). A new signed contribution
+usually takes three steps:
 
 ```text
  machine                       job runner           operator key          network
@@ -98,15 +101,13 @@ three steps:
     │── Gossip(EncryptionKey) ───────────────────────────────────────────────▶│
 ```
 
-Read [`Dkg::key_made`] and [`Dkg::key_signed`]. The job keeps its sealed seed in the blob store; the
-journal records the result's references before the key can be announced. Replay rebuilds the same
-state without sending anything. If the outbox still owes the announcement, it carries that same
-public key.
+The journal records the job's result before the key is announced. Replay rebuilds the same state
+without sending anything, and if the outbox still owes the announcement, it carries that same key
+([`Dkg::key_made`], [`Dkg::key_signed`]).
 
 ## How things are told apart
 
-The source identifies an input; a later copy may arrive at a different time. Replay itself uses the
-original recorded time.
+Identity comes from the source, not from when something arrives (D6):
 
 | Thing          | Identified by                                       | So that                                                                         |
 | -------------- | --------------------------------------------------- | ------------------------------------------------------------------------------- |
@@ -115,38 +116,25 @@ original recorded time.
 | A job result   | what it answers: the member, slot or proof it names | A job that ran twice is taken once: the phase that waited has moved on          |
 | An effect      | [`EffectKey`]: the step that made it, and index     | The outbox knows which entry to remove on answer or acknowledgement (chapter 4) |
 
-## What keeps it deterministic
-
-- The machine uses ordered maps and sets (`BTreeMap`, `BTreeSet`) where iteration order matters.
-- The crate reads no clock and has no source of randomness. It does not link tokio, libp2p or redb.
-- Secrets are not in the state. The machine holds a reference to a sealed secret, never the secret
-  (chapter 5).
-
-The simulator checks this all the time: every simulated node runs beside a copy of its machine that
-never crashes, and the two must return the same effects for every input (chapter 17).
-
-## Why it is this way
-
-- Time is an input (D4), randomness is an input (D5), identity comes from the source (D6).
-- One pure `Node`, one journal (D8). Machines are deterministic, and signatures are effects (D9).
-- Every input first applies the deadlines that have passed (D11).
-
 ## Read the code
 
 1. [`Node::step`]: the four parts above, in 40 lines.
 2. [`Input`] and [`Effect`]: the two enums, with their comments.
-3. [`Node::apply_chain`]: one `match` arm per chain fact. This is the table of contents of the
-   protocol.
-4. [`E3`]: read the fields and their comments.
+3. [`Node::apply_chain`]: one `match` arm per chain fact, the table of contents of the protocol.
+4. [`E3`]: the fields and their comments.
 
 ## See it run
+
+In the playground:
+
+- [A quiet E3](http://127.0.0.1:4747/#scenario/quiet): step, and select any row. The inspector shows
+  the input, the effects the step returned, and what the engine committed with them.
+
+In the tests:
 
 - [`a_chain_fact_read_again_changes_nothing`]
 - [`a_key_still_being_checked_at_the_cutoff_does_not_count`]: deadlines come first.
 - [`a_repeated_key_job_never_replaces_the_first_key`]: a job result is taken once.
-- [`draining_holds_for_the_deadlines_of_its_own_step`]
-
-Run one with `cargo test -p e3-protocol a_chain_fact_read_again`.
 
 ---
 
@@ -166,9 +154,7 @@ Previous: [2. One machine, many adapters](02-one-machine.md) · [Contents](READM
 [`EffectKey`]: ../../crates/ciphernode/engine/src/lib.rs#L22
 [`Dkg::key_made`]: ../../crates/protocol/src/dkg/keys.rs#L48
 [`Dkg::key_signed`]: ../../crates/protocol/src/dkg/keys.rs#L58
-[`Dkg::key_checked`]: ../../crates/protocol/src/dkg/keys.rs#L76
 [`a_chain_fact_read_again_changes_nothing`]: ../../crates/protocol/src/node.rs#L2437
-[`draining_holds_for_the_deadlines_of_its_own_step`]: ../../crates/protocol/src/node.rs#L1900
 [`a_key_still_being_checked_at_the_cutoff_does_not_count`]:
   ../../crates/protocol/src/dkg/tests/keys.rs#L131
 [`a_repeated_key_job_never_replaces_the_first_key`]:

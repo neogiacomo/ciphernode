@@ -170,13 +170,36 @@ const workspace = {
         "rand_chacha",
         "tokio"
       ],
+      "optional": [
+        "e3-crypto",
+        "e3-jobs",
+        "tokio"
+      ]
+    },
+    "e3-playground": {
+      "description": "Watch and steer a simulated committee of v2 nodes in the browser",
+      "source": "playground/Cargo.toml",
+      "dependencies": [
+        "alloy-primitives",
+        "bincode",
+        "e3-committee",
+        "e3-engine",
+        "e3-protocol",
+        "e3-sim",
+        "getrandom",
+        "rand",
+        "rand_chacha",
+        "serde",
+        "serde_json",
+        "wasm-bindgen"
+      ],
       "optional": []
     }
   },
   "chapters": {
     "1": {
       "title": "What a ciphernode does",
-      "excerpt": "A ciphernode is one member of a committee that makes a shared encryption key and later decrypts one result with it. No member ever holds the whole secret key.",
+      "excerpt": "A map of the node's work: what it reads from the contracts, what it asks them to do, and what it does at each stage of an E3. The rest of the book explains each row.",
       "source": "docs/book/01-what-a-ciphernode-does.md"
     },
     "2": {
@@ -201,27 +224,27 @@ const workspace = {
     },
     "6": {
       "title": "Selection",
-      "excerpt": "Nodes rank tickets from chain data. The registry decides which submitted tickets win, without one peer message.",
+      "excerpt": "Each node decides alone whether to submit a ticket. It ranks the operators from its own copy of the registry, as the contract will, and asks the chain only what the contract alone can answer. No peer message is involved.",
       "source": "docs/book/06-selection.md"
     },
     "7": {
       "title": "Messages between members",
-      "excerpt": "A peer message is small and signed, and the node judges it before writing it to the journal. The large parts follow only once the E3 admits the message.",
+      "excerpt": "A peer message is small and signed, and the node judges it before writing it to the journal. Its large parts follow only once the E3 admits it, and every message goes again while it is still useful.",
       "source": "docs/book/07-messages.md"
     },
     "8": {
       "title": "The DKG",
-      "excerpt": "Eight steps take a committee from its individual keys to one published key. Which steps a member performs depends on whether it joins the roster or acts as aggregator. The chain's deadline bounds the DKG.",
+      "excerpt": "One Dkg takes this node from the finalized committee to the published key, in eight steps. Its own progress is one enum, what peers send is kept apart, and cutoffs decide how long it waits. One member at a time aggregates, and the chain takes one key.",
       "source": "docs/book/08-dkg.md"
     },
     "9": {
       "title": "Decryption",
-      "excerpt": "Decryption takes everything it trusts from the chain: the committee, roster, key commitment and ciphertext hash. A member can use its local sealed key only if it was made for that published roster.",
+      "excerpt": "In the node, decryption is one small state machine per E3. The chain's key fact creates it and supplies every value it trusts. The ciphertext arrives through an effect, every member keeps the roster's shares, and failover picks the member that publishes. Restarts and retries come from the engine, not from decryption code.",
       "source": "docs/book/09-decryption.md"
     },
     "10": {
       "title": "Accusations",
-      "excerpt": "A signed proof that fails is evidence. The member that finds it shows it to the others. H votes move aggregation away from the accused. Expulsion is a separate decision the node learns from the chain.",
+      "excerpt": "A signed proof that fails is evidence. The member that finds it shows it to the others, H votes move aggregation away from the accused, and expulsion is a separate decision the node learns from the chain.",
       "source": "docs/book/10-accusations.md"
     },
     "11": {

@@ -27,24 +27,32 @@ The [`Engine`] wraps a machine and a [`Store`]. For every input, [`Engine::step`
 6. Only then does it hand the effects to the runtime.
 
 So no effect runs before the step that asked for it is on disk, and no state exists on disk without
-the effects it owes.
+the effects it owes. The store is [`Journal`]: one redb file with three tables, the journal, the
+snapshot and the outbox (D2). [`Journal::commit_step`] is one write transaction. A new snapshot
+replaces the old one and deletes the journal entries it covers ([`keep_snapshot`]).
 
-The store is [`Journal`]: one redb file with three tables, the journal, the snapshot and the outbox.
-[`Journal::commit_step`] is one redb write transaction. A new snapshot replaces the old one and
-deletes the journal entries it covers ([`keep_snapshot`]), so the file holds one snapshot and the
-short journal after it.
+If the commit fails, the machine in memory has already stepped and may be ahead of the disk. So
+[`Engine::apply`] takes the engine by value: the engine is gone with the error, the node stops, and
+the next start reads the store. No code path continues on a state the disk does not hold.
+
+The journal stays small for three reasons. Admission refuses useless messages before they reach it
+(chapter 7). Keys, shares and proofs are blobs, of which the state holds the hashes (chapter 5). And
+secrets stay sealed outside the state.
 
 ## The outbox
 
 An effect stays in the outbox until it ends, in one of three ways:
 
-- **It is answered.** The runtime applies the answer with [`Engine::answer`], which removes the
-  effect in the same transaction that journals the answer. A crash cannot leave an answered effect
-  to run again.
+- **It is answered.** [`Engine::answer`] removes the effect in the same transaction that journals
+  the answer, so a crash cannot leave an answered effect to run again.
 - **It finishes without an answer.** The runtime calls [`Engine::acknowledge`] after a gossip
-  attempt (even if publication failed), a submission the writer considers finished, or a note.
+  attempt (even a failed one), a submission the writer considers finished, or a note.
 - **The node no longer owes it.** The E3 moved on, and the runtime stops the work and acknowledges
   it (chapters 11 and 12).
+
+This replaces the earlier node's recovery records and its flag that told each actor not to act
+during replay (chapter 2): here replay only rebuilds the state, because the effects were committed
+with their steps.
 
 ## A restart
 
@@ -55,9 +63,14 @@ An effect stays in the outbox until it ends, in one of three ways:
    recorded, and throws the returned effects away. They were committed with their steps.
 3. It returns the outbox: the effects still pending.
 
-The runtime does not run those pending effects at once. It first lets the chain reader catch up,
-because an E3 may have moved on while the node was away. Then it asks the machine which effects it
-still owes ([`Node::owes`]), runs those, and acknowledges the rest.
+The runtime does not run those effects at once. It first lets the chain reader catch up, because an
+E3 may have moved on while the node was away. Then it asks the machine which effects it still owes
+([`Node::owes`]), runs those, and acknowledges the rest (D54).
+
+A clean stop calls [`Engine::checkpoint`], which leaves one snapshot and the outbox, and no journal
+(D61). That matters for upgrades: [`ENCODING_VERSION`] names the encoding of the journal and the
+snapshots, and a node refuses a data directory written in another one (chapter 16). There are no
+migrations before the first release (D26).
 
 ## What a crash costs
 
@@ -67,65 +80,17 @@ still owes ([`Node::owes`]), runs those, and acknowledges the rest.
 | after the commit, before its effects ran                            | the step and its effects        | Still-owed effects run from the outbox                                       |
 | after an effect ran, before its answer or acknowledgement committed | the effect, still in the outbox | It can run a second time if still owed                                       |
 
-**Recovery depends on the source.** The chain reader starts at the block of the last log the machine
-applied and skips already-applied positions in the machine. A pending job can run again and supply
-another answer. Peer gossip has no durable delivery receipt: a missed announcement gets another
-chance only if a copy reaches this node while it can still use it (chapter 7).
+Recovery therefore depends on the source. The chain reader starts at the block of the last log the
+machine applied, and the machine skips positions it already applied. A pending job can run again.
+Peer gossip has no durable receipt: a missed announcement gets another chance only if a copy reaches
+this node while it can still use it (chapter 7).
 
-**What a retry can repeat.**
-
-| Effect                | What happens on a second run                                                                                                                  |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Run`                 | The job reuses its cryptographic inputs and cached single-statement proofs (chapter 15). The machine accepts the result for its current phase |
-| `Sign`                | The machine takes the signatures once                                                                                                         |
-| `Gossip`              | Receivers apply the same admission rule to each copy                                                                                          |
-| `Submit`              | The writer checks contract state, or logs for a key chunk. A repeated chunk can cost gas (chapter 13)                                         |
-| `Fetch`, `FetchBlobs` | The bytes are stored by their hash; a second copy changes nothing                                                                             |
-| `ReadEligibility`     | It is a read                                                                                                                                  |
-| `Note`                | At worst, a note is written twice                                                                                                             |
-
-The outbox makes an unfinished effect retryable across crashes. It does not promise exactly one
-external action, or that a peer received any particular gossip attempt.
-
-## A failed commit ends the engine
-
-[`Engine::apply`] takes the engine by value. If the commit fails, the machine in memory has already
-stepped, so it may be ahead of the store. The engine is gone with the error, the node stops, and the
-next start reads the store. There is no code path that continues on a state the disk does not hold.
-
-## A clean stop
-
-On a clean stop the runtime calls [`Engine::checkpoint`], which snapshots the state after the last
-step. The store then holds one snapshot and the outbox, and no journal. This matters for upgrades: a
-later release that changes the encoding has to convert two things, not replay old inputs. No such
-conversion exists yet. After a crash the binary must understand the journal's encoding as well.
-
-## What is not in the journal
-
-- **Messages the node refuses.** Admission is a read-only check before the journal (chapter 7), so a
-  flood of useless messages writes nothing.
-- **Large bytes.** Keys, shares and proofs are blobs (chapter 5). The state holds their hashes.
-- **Secrets.** The state holds references to sealed secrets.
-
-A snapshot is the whole `Node`, encoded with bincode: every E3 the node holds, and each chain's
-operator registry. It retains each operator's activity, balance and bond-owner history. Updates at
-the same timestamp replace that timestamp's value; older timestamps are not pruned.
-
-## Versions
-
-[`ENCODING_VERSION`] names the encoding of the journal and the snapshots. The data directory's
-manifest records it, and a node refuses a directory written in another version (chapter 16). A test
-fingerprints a sample of what the node journals and snapshots, guarding the encodings that sample
-exercises ([`the_persisted_encoding_is_the_one_its_version_names`]). [`decode`] bounds the decoder
-by the stored length and rejects trailing bytes. Data that still decodes is not thereby proved
-correct.
-
-## Why it is this way
-
-- One embedded transactional store, redb: pure Rust, ACID, one transaction per step (D2, D8).
-- Recovered work waits for the chain (D54).
-- A clean stop leaves a snapshot (D61). The versions count released layouts, and there are no
-  migrations before the first release (D26).
+An effect that runs twice is safe. A job reuses its cryptographic inputs and cached proofs (chapter
+15), and the machine takes one result for the phase that waited. Signatures are taken once. A
+receiver applies the same admission rule to each copy of a gossip message. The writer checks
+contract state before it sends a call again, though a repeated key chunk can cost gas (chapter 13).
+Fetched bytes are stored by their hash. So the outbox makes unfinished work retryable across
+crashes; it does not promise exactly one external action.
 
 ## Read the code
 
@@ -137,14 +102,19 @@ correct.
 
 ## See it run
 
+In the playground:
+
+- [Crash the aggregator in the middle of the DKG](http://127.0.0.1:4747/#scenario/aggregator-crash):
+  party 0 crashes while it deals its shares. It replays its journal, catches up with the chain, and
+  runs the effects of its outbox again.
+
+In the tests:
+
 - [`a_restart_restores_the_state_and_the_unacknowledged_effects`]
 - [`a_failed_commit_leaves_the_store_at_the_previous_step`]
-- [`a_checkpoint_leaves_no_journal_past_the_snapshot`]
-- [`recovered_work_waits_for_the_first_catch_up`] and
-  [`a_clean_stop_leaves_a_snapshot_and_the_outbox`], in the runtime.
-- [`a_node_that_crashes_at_random_steps_ends_where_an_uncrashed_node_ends`], in the simulator: a
-  node that crashes before random steps of a scripted run ends in the same state as a copy that
-  never crashed.
+- [`recovered_work_waits_for_the_first_catch_up`]
+- [`a_node_that_crashes_at_random_steps_ends_where_an_uncrashed_node_ends`]: in the simulator, a
+  node that crashes before random steps ends in the same state as a copy that never crashed.
 
 ---
 
@@ -163,7 +133,6 @@ Previous: [3. The machine](03-the-machine.md) · [Contents](README.md) · Next:
 [`Engine::checkpoint`]: ../../crates/ciphernode/engine/src/lib.rs#L231
 [`recover`]: ../../crates/ciphernode/engine/src/lib.rs#L87
 [`replay`]: ../../crates/ciphernode/engine/src/lib.rs#L108
-[`decode`]: ../../crates/ciphernode/engine/src/lib.rs#L253
 [`snapshot_every`]: ../../crates/ciphernode/node/src/launch.rs#L238
 [`Journal`]: ../../crates/state/journal/src/lib.rs#L20
 [`Journal::commit_step`]: ../../crates/state/journal/src/lib.rs#L53
@@ -171,15 +140,11 @@ Previous: [3. The machine](03-the-machine.md) · [Contents](README.md) · Next:
 [`Node::owes`]: ../../crates/protocol/src/node.rs#L854
 [`Event`]: ../../crates/ciphernode/node/src/runtime.rs#L143
 [`ENCODING_VERSION`]: ../../crates/protocol/src/lib.rs#L33
-[`the_persisted_encoding_is_the_one_its_version_names`]: ../../crates/protocol/src/node.rs#L2330
 [`a_restart_restores_the_state_and_the_unacknowledged_effects`]:
   ../../crates/ciphernode/engine/src/lib.rs#L361
 [`a_failed_commit_leaves_the_store_at_the_previous_step`]:
   ../../crates/ciphernode/engine/src/lib.rs#L424
-[`a_checkpoint_leaves_no_journal_past_the_snapshot`]: ../../crates/ciphernode/engine/src/lib.rs#L340
 [`recovered_work_waits_for_the_first_catch_up`]:
   ../../crates/ciphernode/node/src/runtime/tests.rs#L232
-[`a_clean_stop_leaves_a_snapshot_and_the_outbox`]:
-  ../../crates/ciphernode/node/src/runtime/tests.rs#L376
 [`a_node_that_crashes_at_random_steps_ends_where_an_uncrashed_node_ends`]:
   ../../crates/testing/sim/src/tests/crashes.rs#L75

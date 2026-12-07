@@ -9,9 +9,11 @@
 //! always produce the same effects as its shadow and end in the same state.
 
 mod jobs;
+#[cfg(feature = "real-jobs")]
 mod real_jobs;
 
 pub use jobs::{Jobs, MockJobs};
+#[cfg(feature = "real-jobs")]
 pub use real_jobs::RealJobs;
 
 use alloy_primitives::{Address, B256, U256};
@@ -603,5 +605,6 @@ fn fact_e3(fact: &ChainFact) -> Option<E3Id> {
     Some(*e3)
 }
 
-#[cfg(test)]
+// The tests read the real jobs' crypto configuration.
+#[cfg(all(test, feature = "real-jobs"))]
 mod tests;

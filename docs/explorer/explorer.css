@@ -21,11 +21,17 @@
   unicode-range: U+0063-0065, U+006E-0070;
 }
 
-/* Two themes, black on white and white on black. Code takes GitHub's syntax colors for each. */
+/* Two themes: dark ink on warm paper, and white on the dark of the Interfold's website. The one
+   color is the Interfold's mint, the same in both, and never mixed into another shade. What is
+   selected or current is filled with it, with dark text on top, and a line of it runs under the
+   masthead, each section's heading and each quote. Everything else is ink on paper. Code takes
+   GitHub's syntax colors for each theme. */
 :root {
   color-scheme: light;
-  --paper: #fff;
-  --ink: #000;
+  --paper: #fffaf0;
+  --ink: #14201b;
+  --mint: #82f5ad;
+  --on-mint: #14201b;
   --code-tint: #eff1f3;
   --tok-keyword: #cf222e;
   --tok-type: #953800;
@@ -43,7 +49,7 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --paper: #000;
+  --paper: #121718;
   --ink: #fff;
   --code-tint: #2c2f34;
   --tok-keyword: #ff7b72;
@@ -54,8 +60,8 @@
   --tok-comment: #8b949e;
 }
 ::selection {
-  color: var(--paper);
-  background: var(--ink);
+  color: var(--on-mint);
+  background: var(--mint);
 }
 
 * {
@@ -102,7 +108,7 @@ select:focus-visible {
   padding: 8px;
 }
 .masthead {
-  border-bottom: 1px solid;
+  border-bottom: 3px solid var(--mint);
 }
 .masthead-inner,
 .brand,
@@ -153,8 +159,8 @@ select:focus-visible {
   cursor: pointer;
 }
 .theme button[aria-pressed="true"] {
-  color: var(--paper);
-  background: var(--ink);
+  color: var(--on-mint);
+  background: var(--mint);
 }
 .theme button[aria-pressed="false"]:hover {
   text-decoration: underline;
@@ -198,8 +204,8 @@ h1 {
   font-size: 13px;
 }
 .modes a[aria-current] {
-  color: var(--paper);
-  background: var(--ink);
+  color: var(--on-mint);
+  background: var(--mint);
 }
 .modes a:not([aria-current]):hover,
 .index-link:hover {
@@ -250,8 +256,8 @@ h1 {
   font-size: 14px;
 }
 .index-link[aria-current] {
-  background: var(--ink);
-  color: var(--paper);
+  color: var(--on-mint);
+  background: var(--mint);
 }
 .index-link[aria-current]::after {
   content: "→";
@@ -355,8 +361,9 @@ a.map-node:hover .node-name,
 }
 .focal {
   min-height: 61px;
-  background: var(--ink);
-  color: var(--paper);
+  border-color: var(--mint);
+  background: var(--mint);
+  color: var(--on-mint);
 }
 .empty {
   text-align: center;
@@ -376,7 +383,7 @@ figcaption {
 }
 blockquote {
   padding-left: 14px;
-  border-left: 2px solid;
+  border-left: 3px solid var(--mint);
   font-size: 15px;
   line-height: 1.6;
 }
@@ -458,6 +465,15 @@ summary {
   font-size: 20px;
   line-height: 1.3;
 }
+/* Each section of a chapter opens on a short length of the masthead's rule. */
+.md h3::after {
+  content: "";
+  display: block;
+  width: 48px;
+  height: 2px;
+  margin-top: 8px;
+  background: var(--mint);
+}
 .md h4 {
   font-size: 16px;
 }
@@ -479,6 +495,9 @@ summary {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.md a:hover {
+  text-decoration-thickness: 2px;
+}
 .md code,
 .md pre {
   font: inherit;
@@ -487,27 +506,27 @@ summary {
 .table-wrap {
   overflow-x: auto;
 }
-/* Code is the one place with color: syntax colors, and a tint on inline code. */
+/* Code has GitHub's syntax colors, and a tint on inline code. */
 .md :not(pre) > code {
   padding: 0.1em 0.3em;
   background: var(--code-tint);
 }
-.md .tok-keyword {
+:is(.md, .code-view) .tok-keyword {
   color: var(--tok-keyword);
 }
-.md :is(.tok-type, .tok-lifetime) {
+:is(.md, .code-view) :is(.tok-type, .tok-lifetime) {
   color: var(--tok-type);
 }
-.md :is(.tok-function, .tok-macro) {
+:is(.md, .code-view) :is(.tok-function, .tok-macro) {
   color: var(--tok-function);
 }
-.md :is(.tok-constant, .tok-number, .tok-attribute) {
+:is(.md, .code-view) :is(.tok-constant, .tok-number, .tok-attribute) {
   color: var(--tok-constant);
 }
-.md .tok-string {
+:is(.md, .code-view) .tok-string {
   color: var(--tok-string);
 }
-.md .tok-comment {
+:is(.md, .code-view) .tok-comment {
   color: var(--tok-comment);
   font-style: italic;
 }
@@ -528,6 +547,153 @@ summary {
   border: 1px solid;
   text-align: left;
   vertical-align: top;
+}
+
+/* The source panel shows the code a book link points at: a sheet along the bottom, or on a wide
+   screen the right side, with the page narrowed beside it. */
+:root {
+  --panel-width: min(620px, 44vw);
+  --sheet-height: min(60vh, 560px);
+}
+body.code-open {
+  padding-bottom: var(--sheet-height);
+}
+.code-panel {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  height: var(--sheet-height);
+  border-top: 1px solid;
+  background: var(--paper);
+}
+@media (min-width: 1100px) {
+  body.code-open {
+    padding-bottom: 0;
+    padding-right: var(--panel-width);
+  }
+  .code-panel {
+    inset: 0 0 0 auto;
+    width: var(--panel-width);
+    height: auto;
+    border-top: 0;
+    border-left: 1px solid;
+  }
+  /* The book's index gives its width to the text while the code is open. */
+  body.code-open .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  body.code-open .sidebar {
+    display: none;
+  }
+}
+.code-head {
+  padding: 16px 20px 14px;
+  border-bottom: 1px solid;
+}
+.code-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.code-bar .eyebrow {
+  margin-right: auto;
+}
+.code-close {
+  padding: 0 8px;
+  border: 1px solid;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.4;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+.code-close:hover {
+  color: var(--on-mint);
+  background: var(--mint);
+}
+#code-title {
+  margin-top: 10px;
+  font-size: 17px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+#code-title:focus {
+  outline: none;
+}
+.code-where {
+  margin-top: 4px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.code-view {
+  flex: 1;
+  margin: 0;
+  padding: 10px 0;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.code-view:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.code-view code {
+  display: block;
+  min-width: max-content;
+  font: inherit;
+}
+.code-line {
+  display: block;
+  padding-right: 20px;
+}
+/* Line numbers are not part of the text, so they stay out of a copy. */
+.code-line::before {
+  content: attr(data-line);
+  position: sticky;
+  left: 0;
+  display: inline-block;
+  width: 7ch;
+  padding-right: 2ch;
+  text-align: right;
+  color: var(--tok-comment);
+  background: var(--paper);
+}
+.code-line.is-anchor {
+  background: var(--code-tint);
+}
+/* The linked line's number is marked in mint, like the link that opened it. */
+.code-line.is-anchor::before {
+  color: var(--on-mint);
+  background: var(--mint);
+  font-weight: 700;
+}
+.code-more {
+  padding: 10px 20px;
+  border: 0;
+  border-top: 1px solid;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+.code-more:hover {
+  text-decoration: underline;
+}
+/* The link whose code is open stays marked in mint, like a highlighter, in either theme. */
+.md a[aria-expanded="true"] {
+  color: var(--on-mint);
+  background: var(--mint);
+  text-decoration: none;
+}
+.md a[aria-expanded="true"] code {
+  color: inherit;
+  background: none;
 }
 
 @media (max-width: 900px) {
