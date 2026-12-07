@@ -38,11 +38,12 @@ stopping at each phase on the row where it happens. A first visit offers the tou
   ticket, key, shares, roster, keyshare, decryption, done. Below are its journal, outbox and next
   deadline, and flags for its faults and what it published. **+ E3** in the chain's lane requests
   another E3; the page follows it once its request lands.
-- **The console.** At the bottom: a display with the virtual time and what Step delivers next,
-  then Step, Play and its speed, Follow, Run to, and Start over, which runs the same world again
-  from time 0 after a second click. With Follow on, the board scrolls to each delivery, however
-  far you have scrolled, and the card of the node that took it flashes. A key that can do nothing
-  now is greyed out, and says why on hover.
+- **The console.** At the bottom, every control. Beside a display of the virtual time and what
+  Step delivers next: Step, Play and its speed, Follow and Run to; below them, the focused E3 with
+  its stages, Scenarios, Settings, and Start over, which runs the same world again from time 0
+  after a second click. With Follow on, the board scrolls to each delivery, however far you have
+  scrolled, and the card of the node that took it flashes. A key that can do nothing now is
+  greyed out, and says why on hover.
 - **The inspector.** **Step** tells the selected row in one sentence, then folds the details: what
   came in, what the node did and where each effect went, what the engine committed with the outbox
   after it, and the node's state, rebuilt from its journal. **E3** has the focused E3's stages as a
@@ -66,7 +67,7 @@ late, cut it off from the network, or change its tickets for the next request.
 The network and the timing apply at once to what is sent from then on. The rest is kept in the
 browser.
 
-**Scenarios ▾** sets up a scenario and pauses:
+**Scenarios ▴** sets up a scenario and pauses:
 
 | Scenario                          | What it shows                                                       | Book   |
 | --------------------------------- | ------------------------------------------------------------------- | ------ |

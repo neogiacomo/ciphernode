@@ -41,34 +41,6 @@
       </div>
     </header>
 
-    <section class="bar" aria-label="The focused E3">
-      <div class="focus">
-        <label class="select-wrap" title="The E3 the stage strip and the lane cards follow">
-          <span class="eyebrow">E3</span>
-          <select id="focus"></select>
-        </label>
-        <div id="strip" class="strip" aria-label="The focused E3 on chain"></div>
-      </div>
-
-      <div class="group group-end">
-        <div class="menu">
-          <button
-            id="scenario-button"
-            class="btn"
-            type="button"
-            data-menu="scenario-menu"
-            aria-expanded="false"
-          >
-            Scenarios ▾
-          </button>
-          <div id="scenario-menu" class="menu-panel menu-panel-end menu-wide" hidden></div>
-        </div>
-        <button id="settings-button" class="btn" type="button" aria-expanded="false">
-          Settings
-        </button>
-      </div>
-    </section>
-
     <main class="main">
       <section id="board" class="board" aria-label="One lane per operator, and the chain">
         <div id="heads" class="heads"></div>
@@ -162,11 +134,47 @@
         </div>
       </div>
 
-      <div class="deck deck-end">
-        <button id="restart" class="key" type="button">
-          <span class="key-icon" data-icon="restart"></span><span id="restart-label">Start over</span>
-        </button>
+      <div class="deck deck-world" role="group" aria-label="The focused E3 and the world">
+        <div class="focus">
+          <label class="select-wrap" title="The E3 the stage strip and the lane cards follow">
+            <span class="eyebrow">E3</span>
+            <select id="focus"></select>
+          </label>
+          <div id="strip" class="strip" aria-label="The focused E3 on chain"></div>
+        </div>
+        <div class="deck-setup">
+          <div class="menu">
+            <button
+              id="scenario-button"
+              class="key compact"
+              type="button"
+              data-menu="scenario-menu"
+              aria-expanded="false"
+            >
+              Scenarios <span class="caret">▴</span>
+            </button>
+            <div
+              id="scenario-menu"
+              class="menu-panel menu-panel-end menu-wide menu-up"
+              hidden
+            ></div>
+          </div>
+          <button id="settings-button" class="key compact" type="button" aria-expanded="false">
+            Settings
+          </button>
+          <button id="restart" class="key compact" type="button">
+            <span class="key-icon" data-icon="restart"></span><span id="restart-label">Start over</span>
+          </button>
+        </div>
       </div>
+      <div id="invite" class="invite" hidden>
+        <p><b>New here?</b> A short tour shows what each part of the page is for.</p>
+        <div class="help-actions">
+          <button id="invite-yes" class="btn btn-primary" type="button">Take the tour</button>
+          <button id="invite-no" class="btn" type="button">No thanks</button>
+        </div>
+      </div>
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     </footer>
 
     <aside id="settings" class="drawer" aria-label="Settings" hidden>
@@ -195,9 +203,10 @@
         <p>
           An operator's card shows its party badge in the focused E3 (P0 aggregates, a dash means
           the lottery left it out), whether it is up, and a track of where it is: ticket, key,
-          shares, roster, keyshare, decryption, done. The console at the bottom delivers: Step,
-          Play and its speed, Run to, and Start over. With Follow on, the board scrolls to each
-          delivery and its node's card flashes. A greyed-out key can do nothing now.
+          shares, roster, keyshare, decryption, done. The console at the bottom holds every
+          control: Step, Play and its speed, Follow and Run to, then the focused E3 and its stages,
+          Scenarios, Settings and Start over. With Follow on, the board scrolls to each delivery
+          and its node's card flashes. A greyed-out key can do nothing now.
         </p>
         <div id="legend" class="legend"></div>
         <p>
@@ -233,15 +242,7 @@
       </div>
     </div>
 
-    <div id="invite" class="invite" hidden>
-      <p><b>New here?</b> A short tour shows what each part of the page is for.</p>
-      <div class="help-actions">
-        <button id="invite-yes" class="btn btn-primary" type="button">Take the tour</button>
-        <button id="invite-no" class="btn" type="button">No thanks</button>
-      </div>
-    </div>
 
     <div id="popover" class="popover" hidden></div>
-    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   </body>
 </html>

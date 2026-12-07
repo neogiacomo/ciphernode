@@ -213,22 +213,6 @@ kbd {
   text-decoration: none;
 }
 
-.bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px 18px;
-  padding: 9px 20px;
-  border-bottom: 1px solid;
-}
-.group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.group-end {
-  margin-left: auto;
-}
 .btn {
   border: 1px solid;
   padding: 4px 12px;
@@ -1212,9 +1196,9 @@ input[type="number"] {
   font-size: 13px;
 }
 .toast {
-  position: fixed;
+  position: absolute;
   left: 50%;
-  bottom: 24px;
+  bottom: calc(100% + 12px);
   z-index: 50;
   max-width: min(640px, 90vw);
   padding: 8px 14px;
@@ -1713,9 +1697,9 @@ body.busy #next {
   font-size: 12px;
 }
 .invite {
-  position: fixed;
+  position: absolute;
   left: 20px;
-  bottom: 20px;
+  bottom: calc(100% + 12px);
   z-index: 50;
   display: grid;
   gap: 10px;
@@ -1748,22 +1732,41 @@ body.busy #next {
 
 /* ---- The console: what drives the world, docked below the lanes ---- */
 
+/* Two rows beside the display: delivering first, then the focused E3 and the world. It sits
+   above the board, so its menus, the toast and the invite open over the lanes. */
 .console {
-  display: flex;
-  flex-wrap: wrap;
+  position: relative;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "display deliver"
+    "display world";
   align-items: center;
-  gap: 10px 22px;
+  gap: 9px 22px;
   padding: 10px 20px;
   border-top: 2px solid var(--ink);
   background: var(--tint);
 }
+@media (max-width: 900px) {
+  .console {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "display"
+      "deliver"
+      "world";
+  }
+}
 /* The display: the virtual time, and what Step delivers next. */
 .display {
+  grid-area: display;
+  align-self: stretch;
+  align-content: center;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: baseline;
   column-gap: 10px;
-  width: clamp(280px, 30vw, 440px);
+  width: clamp(260px, 24vw, 380px);
   padding: 5px 12px 6px;
   border: 1px solid var(--ink);
   background: var(--paper);
@@ -1795,11 +1798,29 @@ body.busy #next {
 }
 .deck {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
 }
-.deck-end {
+#deliver {
+  grid-area: deliver;
+}
+.deck-world {
+  grid-area: world;
+  gap: 8px 16px;
+}
+.deck-setup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-left: auto;
+}
+.console .strip,
+.console select {
+  background: var(--paper);
+}
+.console .focus .eyebrow {
+  color: var(--muted);
 }
 .deck-field {
   display: grid;
@@ -1876,6 +1897,17 @@ body.busy #next {
 .key .caret {
   font-size: 10px;
   font-weight: 400;
+}
+/* The second row's keys: the same, a size down. */
+.key.compact {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12px;
+  box-shadow: 0 2px 0 var(--ink);
+}
+.key.compact:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 var(--ink);
 }
 /* Start over, armed: the next click starts over. */
 .key.armed {

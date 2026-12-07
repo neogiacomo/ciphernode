@@ -130,7 +130,7 @@ const DASHBOARD_TOUR = [
     target: ".focus",
     title: "The focused E3",
     text: [
-      "The strip follows one E3 through its stages on chain. Request more with + E3 in the chain's lane, and pick which one the page follows here.",
+      "The console's second row follows one E3 through its stages on chain. Request more with + E3 in the chain's lane, and pick which one the page follows here.",
     ],
   },
   {
