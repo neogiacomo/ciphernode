@@ -130,7 +130,7 @@ const DASHBOARD_TOUR = [
     target: ".focus",
     title: "The focused E3",
     text: [
-      "View picks the E3 the page follows, and shows the stage it is at on chain: click the stage for its timeline. Request more E3s with + E3 in the chain's lane.",
+      "View picks the E3 the page follows, and shows the phase it is in on chain: Requested, DKG, FHE Computation, then Decryption, which ends with the result published. Click it for the E3's timeline. Request more E3s with + E3 in the chain's lane.",
     ],
   },
   {
@@ -242,7 +242,7 @@ const E3_TOUR = [
   {
     before: () => until({ kind: "stage", e3: 1, stage: "CiphertextReady" }),
     target: () => focusRow(isCall("PublishCiphertext")),
-    title: "The computation",
+    title: "FHE Computation",
     text: [
       "The requester computes on inputs encrypted under the committee key, outside the committee, and publishes the ciphertext. The gap before this row is that computation.",
     ],

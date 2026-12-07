@@ -513,36 +513,18 @@ function e3Panel() {
       "lede",
     ),
   ];
-  const reached = new Map(request.stages);
-  const failed = request.stage === "Failed";
-  const timeline = el("div", "timeline");
-  let previous = null;
-  const by = {
-    KeyPublished: request.key_by && `published by op ${request.key_by}`,
-    Complete: request.plaintext_by && `published by op ${request.plaintext_by}`,
-    Failed: request.failed && `${request.failed}${request.settled ? ", settled" : ""}${request.released ? ", released" : ""}`,
+  // Each phase, how long it took and how it ended, then the E3's total under a rule.
+  const { rows, total } = phaseRows(request);
+  const phase = (row, kind) => {
+    const node = el("div", `${kind} ${row.state}`);
+    const took = el("span", "took", row.took ?? "—");
+    node.append(el("span", "dot"), el("span", null, row.name), took);
+    if (row.detail.length) node.append(el("span", "detail", row.detail.join(" · ")));
+    return node;
   };
-  const stages = failed ? [...STAGES.filter((stage) => reached.has(stage)), "Failed"] : STAGES;
-  for (const stage of stages) {
-    const at = reached.get(stage);
-    const node = el("div", "milestone");
-    if (at !== undefined) node.classList.add(stage === "Failed" ? "failed" : "done");
-    node.append(
-      el("span", "dot"),
-      el("span", null, STAGE_NAMES[stage]),
-      el("span", "at", at !== undefined ? fmt(at) : "—"),
-    );
-    if (at !== undefined && previous !== null) {
-      node.append(el("span", "took", `${seconds(at - previous)} after the stage before`));
-    }
-    if (by[stage]) node.append(el("span", "by", by[stage]));
-    if (at !== undefined) previous = at;
-    timeline.append(node);
-  }
-  nodes.push(timeline);
-  if (!["Complete", "Failed"].includes(request.stage)) {
-    nodes.push(p(`The ${request.stage} stage times out after ${fmt(request.deadline)}.`, "muted"));
-  }
+  const timeline = el("div", "timeline");
+  timeline.append(...rows.map((row) => phase(row, "phase")));
+  nodes.push(timeline, phase(total, "phase total"));
   const parties = el("div", "parties");
   if (request.committee.length) {
     request.committee.forEach((number, party) => {

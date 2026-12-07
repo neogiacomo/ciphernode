@@ -40,16 +40,19 @@ stopping at each phase on the row where it happens. A first visit offers the tou
   another E3; the page follows it once its request lands.
 - **The console.** At the bottom, every control. A screen shows the virtual time, how much is in
   flight, and what Step delivers next. Beside it, three groups of keys: **Deliver** (Step, Play and
-  its speed, Run to), **View** (the focused E3, its stage on chain, which opens its timeline, and
+  its speed, Run to), **View** (the focused E3, the phase it is in, which opens its timeline, and
   Follow) and **World** (Scenarios, Settings, and Start over, which runs the same world again from
   time 0 after a second click). With Follow on, the board scrolls to each delivery, however far
   you have scrolled, and the card of the node that took it flashes. A key that can do nothing now
   is greyed out, and says why on hover.
 - **The inspector.** **Step** tells the selected row in one sentence, then folds the details: what
   came in, what the node did and where each effect went, what the engine committed with the outbox
-  after it, and the node's state, rebuilt from its journal. **E3** has the focused E3's stages as a
-  timeline, its committee in party order, and its terms. **In flight** lists everything still on the
-  way, with one bar of actions for the item you pick. Each part links to its section of the book.
+  after it, and the node's state, rebuilt from its journal. **E3** has the focused E3's phases on
+  chain, with how long each took: Requested, until its committee is chosen; DKG, until its key is
+  published; FHE Computation, until the ciphertext is published; and Decryption, until the result is
+  published. Complete is the four together. Then come its committee in party order and its terms.
+  **In flight** lists everything still on the way, with one bar of actions for the item you pick.
+  Each part links to its section of the book.
 
 Click an operator's name for its faults and its own settings: crash and restart it, take it down,
 have it deal shares whose proof fails, drain it, stall its chain writer, make it read the chain

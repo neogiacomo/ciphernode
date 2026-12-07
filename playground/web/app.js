@@ -18,15 +18,20 @@ const DENSE_AFTER = 12;
 const DENSE_LANE = 118;
 /// Time jumps longer than this get a marker between rows.
 const GAP_SECS = 60;
-const STAGES = ["Requested", "CommitteeFinalized", "KeyPublished", "CiphertextReady", "Complete"];
-const STAGE_NAMES = {
-  Requested: "Requested",
-  CommitteeFinalized: "Committee",
-  KeyPublished: "Key",
-  CiphertextReady: "Ciphertext",
-  Complete: "Complete",
-  Failed: "Failed",
-};
+/// An E3's life on chain in four phases, each from one of its stages to the next. Complete is not
+/// a phase: Decryption ends with the result published, and the E3's total is the four together.
+const PHASES = [
+  { name: "Requested", from: "Requested", to: "CommitteeFinalized", ends: "committee chosen" },
+  { name: "DKG", from: "CommitteeFinalized", to: "KeyPublished", ends: "key published" },
+  {
+    name: "FHE Computation",
+    from: "KeyPublished",
+    to: "CiphertextReady",
+    ends: "ciphertext published",
+  },
+  { name: "Decryption", from: "CiphertextReady", to: "Complete", ends: "result published" },
+];
+const PHASE_NAMES = PHASES.map((phase) => phase.name);
 
 /// Sections of the book that explain what the page shows, beside the ones the server sends with
 /// each value.
@@ -941,13 +946,65 @@ function trackBar(names, { from = 0, to = from, failed = false, done = false, of
   return bar;
 }
 
-/// An E3's five stages on chain as a track: those it reached done, a failed one in red.
-function stageBar(request) {
+/// Where an E3 is: the phase it is in (`PHASES.length` once complete), and whether it failed there.
+function phaseOf(request) {
   const reached = new Map(request.stages);
-  const last = STAGES.reduce((at, stage, index) => (reached.has(stage) ? index : at), 0);
-  return request.stage === "Failed"
-    ? trackBar(STAGES, { from: last + 1, to: last + 1, failed: true })
-    : trackBar(STAGES, { from: last, done: request.stage === "Complete" });
+  const index = PHASES.findIndex((phase) => !reached.has(phase.to));
+  const current = index < 0 ? PHASES.length : index;
+  const failed = request.stage === "Failed";
+  const label = failed ? "Failed" : (PHASES[current]?.name ?? "Complete");
+  return { reached, current, failed, label };
+}
+
+/// An E3's phases, each with how long it took and how it ended, then its total: the rows of the
+/// E3 tab's timeline, and the lines of the stage key's tooltip.
+function phaseRows(request) {
+  const { reached, current, failed } = phaseOf(request);
+  const failedAt = reached.get("Failed");
+  const by = {
+    KeyPublished: request.key_by && `key published by op ${request.key_by}`,
+    Complete: request.plaintext_by && `result published by op ${request.plaintext_by}`,
+  };
+  const rows = PHASES.map((phase, index) => {
+    const start = reached.get(phase.from);
+    const end = reached.get(phase.to);
+    if (index < current) {
+      const detail = [`${fmt(start)} → ${fmt(end)}`, by[phase.to] || phase.ends];
+      return { name: phase.name, state: "done", took: seconds(end - start), detail };
+    }
+    if (index > current) return { name: phase.name, state: "later", took: null, detail: [] };
+    if (failed) {
+      const detail = [`${fmt(start)} → ${fmt(failedAt)}`, `failed: ${request.failed}`];
+      return { name: phase.name, state: "failed", took: seconds(failedAt - start), detail };
+    }
+    const took = `${seconds(store.now - start)} so far`;
+    const detail = [`since ${fmt(start)}`, `times out after ${fmt(request.deadline)}`];
+    return { name: phase.name, state: "now", took, detail };
+  });
+  const start = request.requested_at;
+  let total;
+  if (failed) {
+    const detail = [`${fmt(start)} → ${fmt(failedAt)}`];
+    if (request.settled) detail.push("settled");
+    if (request.released) detail.push("released");
+    total = { name: "Failed", state: "failed", took: seconds(failedAt - start), detail };
+  } else if (current === PHASES.length) {
+    const end = reached.get("Complete");
+    const detail = [`${fmt(start)} → ${fmt(end)}`, "from the request to the result"];
+    total = { name: "Complete", state: "done", took: seconds(end - start), detail };
+  } else {
+    const detail = [`${seconds(store.now - start)} since the request`];
+    total = { name: "Complete", state: "later", took: null, detail };
+  }
+  return { rows, total };
+}
+
+/// An E3's four phases as a track: those it finished done, the one it is in lit, or red if it
+/// failed there.
+function stageBar(request) {
+  const { current, failed } = phaseOf(request);
+  const done = current === PHASES.length;
+  return trackBar(PHASE_NAMES, { from: current, to: current, failed, done });
 }
 
 function chainCard(selected) {
@@ -961,11 +1018,11 @@ function chainCard(selected) {
   card.append(head, el("div", "node-meta", `block ${fmt(store.now)}`));
   const focused = focusRequest();
   if (!focused) {
-    card.append(el("div", "node-role", "no E3 yet"), trackBar(STAGES, { off: true }));
+    card.append(el("div", "node-role", "no E3 yet"), trackBar(PHASE_NAMES, { off: true }));
     return card;
   }
   card.append(
-    el("div", "node-role", `E3 ${focused.e3} · ${STAGE_NAMES[focused.stage]}`),
+    el("div", "node-role", `E3 ${focused.e3} · ${phaseOf(focused).label}`),
     stageBar(focused),
   );
   const over = ["Complete", "Failed"].includes(focused.stage);
@@ -1303,31 +1360,28 @@ function renderControls() {
     focus,
     store.chain.length > 1,
     store.chain.length ? "The only E3 so far: request another with + E3 in the chain's lane" : "No E3 yet",
-    "The E3 the stage, the lane order and the cards follow",
+    "The E3 the phase, the lane order and the cards follow",
   );
   renderStrip();
 }
 
-/// The focused E3's stage in the console: its track, and the stage it is at. A click opens its
+/// The focused E3's phase in the console: its track, and the phase it is in. A click opens its
 /// timeline in the inspector.
 function renderStrip() {
   const strip = $("strip");
   const request = focusRequest();
   if (!request) {
-    strip.replaceChildren(trackBar(STAGES, { off: true }), el("span", null, "no E3 yet"));
+    strip.replaceChildren(trackBar(PHASE_NAMES, { off: true }), el("span", null, "no E3 yet"));
     able(strip, false, "No E3 yet", "");
     return;
   }
-  const reached = new Map(request.stages);
-  const failed = request.stage === "Failed";
-  const now = el("b", failed ? "failed" : null, STAGE_NAMES[request.stage]);
-  strip.replaceChildren(stageBar(request), now);
-  const stages = failed ? [...STAGES.filter((stage) => reached.has(stage)), "Failed"] : STAGES;
-  const lines = stages.map((stage) => {
-    const at = reached.get(stage);
-    return `${STAGE_NAMES[stage]}: ${at !== undefined ? `at ${fmt(at)}` : "not yet"}`;
+  const { failed, label } = phaseOf(request);
+  strip.replaceChildren(stageBar(request), el("b", failed ? "failed" : null, label));
+  const { rows, total } = phaseRows(request);
+  const lines = [...rows, total].map((row) => {
+    const detail = row.detail.length ? ` (${row.detail.join(", ")})` : "";
+    return `${row.name}: ${row.took ?? "not yet"}${detail}`;
   });
-  if (failed && request.failed) lines.push(`(${request.failed})`);
   able(strip, true, "", `E3 ${request.e3} on chain\n${lines.join("\n")}\n\nClick for its timeline`);
 }
 

@@ -148,7 +148,7 @@
         <span id="view-label" class="cluster-label">View</span>
         <div class="cluster-row">
           <div class="focus">
-            <label class="key-select" title="The E3 the stage, the lane order and the cards follow">
+            <label class="key-select" title="The E3 the phase, the lane order and the cards follow">
               <span class="visually-hidden">The focused E3</span>
               <select id="focus"></select>
             </label>
@@ -227,10 +227,16 @@
           the lottery left it out), whether it is up, and a track of where it is: ticket, key,
           shares, roster, keyshare, decryption, done. The console at the bottom holds every
           control, in three groups: Deliver (Step, Play and its speed, Run to), View (the focused
-          E3, its stage, and Follow) and World (Scenarios, Settings, Start over). With Follow on,
+          E3, its phase, and Follow) and World (Scenarios, Settings, Start over). With Follow on,
           the board scrolls to each delivery and its node's card flashes. A greyed-out key can do
           nothing now: hover it to see why. Share this run, at the top, makes a link that rebuilds
           the run, at this moment, in a colleague's playground.
+        </p>
+        <p>
+          An E3 goes through four phases on chain: Requested, until its committee is chosen; DKG,
+          until its key is published; FHE Computation, until the ciphertext is published; and
+          Decryption, until the result is published. Complete is the four together. The chain's lane
+          and View show the phase the focused E3 is in: click it in View for how long each took.
         </p>
         <div id="legend" class="legend"></div>
         <p>
