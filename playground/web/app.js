@@ -60,7 +60,7 @@ const BOOK = {
   turns: ["11-endings", "duties-and-turns", "11 · Duties and turns"],
   leaving: ["11-endings", "leaving", "11 · Leaving"],
   stages: ["01-what-a-ciphernode-does", "the-stages-of-an-e3", "1 · The stages of an E3"],
-  chain: ["13-chain", "the-chain-adapter", "13 · The chain adapter"],
+  chain: ["13-chain", "13-the-chain-adapter", "13 · The chain adapter"],
   sim: ["17-testing", "the-simulator", "17 · The simulator"],
 };
 
