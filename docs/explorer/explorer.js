@@ -190,14 +190,23 @@ function renderContext(kind, id, item) {
   }
 }
 
-// The book's playground links name its default address. When the playground serves this explorer,
-// at /explorer/, they go to that playground instead, whatever port it took.
+// The book's playground links name its default address. On the published site they go to the
+// playground published beside this explorer, which the page names. When a playground serves this
+// explorer, at /explorer/, they go to that playground, whatever port it took.
 const PLAYGROUND = "http://127.0.0.1:4747/";
 
 function playgroundLink(target) {
   if (!target.startsWith(PLAYGROUND)) return null;
+  const rest = target.slice(PLAYGROUND.length);
+  const published = document.documentElement.dataset.playground;
+  if (published) return new URL(published, location.href).href + rest;
   const served = location.protocol === "http:" && location.pathname.startsWith("/explorer/");
-  return served ? `${location.origin}/${target.slice(PLAYGROUND.length)}` : target;
+  return served ? `${location.origin}/${rest}` : target;
+}
+
+// The masthead's link to the playground goes where the book's do.
+for (const link of document.querySelectorAll(".playground-home")) {
+  link.href = playgroundLink(link.href);
 }
 
 // Book links are relative to docs/book/. A page of the book opens here; anything else in the

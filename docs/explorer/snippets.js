@@ -2114,44 +2114,44 @@ const snippets = {
     "anchor": 32,
     "text": "pub struct MockJobs {\n    rng: ChaCha8Rng,\n    /// A dealer whose C2a proof fails.\n    faulty: Option<Address>,\n}"
   },
-  "crates/testing/sim/src/lib.rs#L56": {
-    "start": 56,
-    "anchor": 56,
+  "crates/testing/sim/src/lib.rs#L58": {
+    "start": 58,
+    "anchor": 58,
     "text": "pub fn apply(&mut self, now: UnixSecs, input: Input) -> Vec<Pending<Effect>> {\n    let engine = self.engine.take().expect(\"the node is running\");\n    let (engine, pending) = engine\n        .apply(now, input.clone())\n        .expect(\"a memory store commits\");\n    let effects: Vec<_> = pending.iter().map(|p| p.effect.clone()).collect();\n    assert_eq!(effects, self.shadow.step(now, input));\n    self.engine = Some(engine);\n    pending\n}"
   },
-  "crates/testing/sim/src/lib.rs#L101": {
-    "start": 99,
-    "anchor": 101,
+  "crates/testing/sim/src/lib.rs#L103": {
+    "start": 101,
+    "anchor": 103,
     "text": "/// The faults of a run.\n#[derive(Clone, Copy, Debug)]\npub struct Faults {\n    /// The chance that a node crashes before it applies an input, and again before it acts on the\n    /// effects of one.\n    pub crash: f64,\n    /// Peer messages and job results take from one to this many seconds.\n    pub max_delay: UnixSecs,\n    /// The chance that a peer message arrives twice.\n    pub duplicate: f64,\n    /// The chance that a peer message never reaches a peer.\n    pub drop: f64,\n}"
   },
-  "crates/testing/sim/src/lib.rs#L115": {
-    "start": 113,
-    "anchor": 115,
+  "crates/testing/sim/src/lib.rs#L117": {
+    "start": 115,
+    "anchor": 117,
     "text": "/// Nodes with an operator signer each, a job runner, one chain, and a network that delays,\n/// reorders, duplicates, and drops peer messages.\npub struct Sim<J = MockJobs> {\n    nodes: Vec<SimNode>,\n    chain_lags: Vec<UnixSecs>,\n    ticks: Vec<Option<UnixSecs>>,\n    queue: BTreeMap<(UnixSecs, u64), Delivery>,\n    next_delivery: u64,\n    /// How many facts each block holds so far; a fact's block is its time, so later facts never\n    /// sort before earlier ones.\n    blocks: BTreeMap<UnixSecs, u64>,\n    /// What the simulated contracts keep for each E3.\n    requests: BTreeMap<E3Id, Request>,\n    /// Facts by the time they are confirmed; the simulated contracts take each at its time.\n    confirming: BTreeMap<UnixSecs, Vec<ChainFact>>,\n    now: UnixSecs,\n    rng: ChaCha8Rng,\n    faults: Faults,\n    gossip: Vec<PeerMessage>,\n    submissions: Vec<Submission>,\n    jobs: J,\n    /// The earliest time the chain publishes an E3's ciphertext once its key is out.\n    ciphertext_at: UnixSecs,\n    /// The bytes the availability layer holds, by hash.\n    available: BTreeMap<B256, BlobRef>,\n}"
   },
-  "crates/testing/sim/src/lib.rs#L215": {
-    "start": 214,
-    "anchor": 215,
+  "crates/testing/sim/src/lib.rs#L217": {
+    "start": 216,
+    "anchor": 217,
     "text": "/// Deliver everything due by `end`, in time order.\npub fn run_until(&mut self, end: UnixSecs) {\n    while let Some(entry) = self.queue.first_entry() {\n        let (at, _) = *entry.key();\n        if at > end {\n            break;\n        }\n        let delivery = entry.remove();\n        self.now = at;\n        self.deliver(delivery);\n    }\n}"
   },
-  "crates/testing/sim/src/lib.rs#L280": {
-    "start": 280,
-    "anchor": 280,
+  "crates/testing/sim/src/lib.rs#L282": {
+    "start": 282,
+    "anchor": 282,
     "text": "fn deliver(&mut self, delivery: Delivery) {\n    self.confirm();\n    let node = delivery.to;\n    if self.rng.random_bool(self.faults.crash) {\n        self.crash(node);\n        if delivery.answers.is_some() {\n            return;\n        }\n    }\n    let pending = self.nodes[node].apply(self.now, delivery.input);\n    if self.rng.random_bool(self.faults.crash) {\n        self.crash(node);\n    } else {\n        if let Some(effect) = delivery.answers {\n            self.nodes[node].acknowledge(effect);\n        }\n        self.act(node, pending);\n    }\n    self.schedule_tick(node);\n}"
   },
-  "crates/testing/sim/src/lib.rs#L308": {
-    "start": 308,
-    "anchor": 308,
+  "crates/testing/sim/src/lib.rs#L310": {
+    "start": 310,
+    "anchor": 310,
     "text": "fn act(&mut self, node: usize, pending: Vec<Pending<Effect>>) {\n    for Pending { key, effect } in pending {\n        match effect {\n            Effect::Run(job) => {\n                let done = Input::Job(JobDone {\n                    e3: job.e3,\n                    result: self.jobs.run(node, &job),\n                });\n                let at = self.now + self.delay();\n                self.schedule(at, node, done, Some(key));\n            }\n            Effect::Sign(signing) => {\n                let signed = sign(self.nodes[node].operator, &signing);\n                self.schedule(self.now, node, signed, Some(key));\n            }\n            Effect::Gossip(message) => {\n                self.nodes[node].acknowledge(key);\n                for peer in (0..self.nodes.len()).filter(|&peer| peer != node) {\n                    if self.rng.random_bool(self.faults.drop) {\n                        continue;\n                    }\n                    let copies = 1 + u32::from(self.rng.random_bool(self.faults.duplicate));\n                    for _ in 0..copies {\n                        let at = self.now + self.delay();\n                        self.schedule(at, peer, Input::Announced(message.clone()), None);\n                    }\n                }\n                self.gossip.push(message);\n            }\n            Effect::Submit(submission) => {\n                self.nodes[node].acknowledge(key);\n                self.submit(address(self.nodes[node].operator), submission);\n            }\n            Effect::FetchBlobs(fetch) => {\n                let at = self.now + self.delay();\n                self.schedule(at, node, Input::Peer(fetch.message), Some(key));\n            }\n            Effect::ReadEligibility(read) => {\n                let eligible = Some(read.operators.into_iter().collect());\n                let answer = Input::Eligibility(Eligibility {\n                    e3: read.e3,\n                    eligible,\n                });\n                let at = self.now + self.delay();\n                self.schedule(at, node, answer, Some(key));\n            }\n            Effect::Note(_) => self.nodes[node].acknowledge(key),\n            Effect::Fetch(fetch) => {\n                let blob = self.available[&fetch.data.hash];\n                let fetched = Input::Fetched(Fetched { e3: fetch.e3, blob });\n                let at = self.now + self.delay();\n                self.schedule(at, node, fetched, Some(key));\n            }\n        }\n    }\n}"
   },
-  "crates/testing/sim/src/lib.rs#L368": {
-    "start": 365,
-    "anchor": 368,
+  "crates/testing/sim/src/lib.rs#L370": {
+    "start": 367,
+    "anchor": 370,
     "text": "/// The simulated contracts: tickets count until the committee deadline; finalizing after it\n/// takes the N best scores, or fails the E3 with fewer; the first key and the first plaintext\n/// of an E3 count, as on chain once they are set.\nfn submit(&mut self, sender: Address, submission: Submission) {\n    let e3 = submission.e3;\n    let now = self.now;\n    let Some(request) = self.requests.get_mut(&e3) else {\n        return;\n    };\n    let fact = match &submission.transaction {\n        Transaction::SubmitTicket { ticket } => {\n            if now <= request.deadline {\n                let score = ticket_score(sender, *ticket, e3, request.seed);\n                request.tickets.insert(sender, score);\n            }\n            None\n        }\n        Transaction::FinalizeCommittee => request.finalize(now).map(|members| match members {\n            Some(members) => ChainFact::CommitteeFinalized {\n                e3,\n                members,\n                dkg: TIMING,\n            },\n            None => ChainFact::Failed {\n                e3,\n                reason: FailureReason::InsufficientCommitteeMembers,\n            },\n        }),\n        Transaction::PublishCommittee(publication) => {\n            let committee = request.committee.clone().unwrap_or_default();\n            (!std::mem::replace(&mut request.key_published, true)).then(|| {\n                let slots = publication.attestations.iter().filter_map(|attestation| {\n                    let member = committee.get(attestation.party_id as usize)?;\n                    let anchor = KeyAnchor {\n                        sk_agg_commit: attestation.sk_agg_commit,\n                        esm_agg_commit: attestation.esm_agg_commit,\n                    };\n                    Some((*member, anchor))\n                });\n                let anchors: BTreeMap<Address, KeyAnchor> = slots.collect();\n                ChainFact::KeyPublished {\n                    e3,\n                    roster: anchors.keys().copied().collect(),\n                    committee,\n                    commitment: publication.commitment,\n                    compute_deadline: COMPUTE_DEADLINE,\n                    anchors,\n                }\n            })\n        }\n        Transaction::PublishPlaintext(_) => (!std::mem::replace(&mut request.completed, true))\n            .then_some(ChainFact::StageChanged {\n                e3,\n                stage: Stage::Complete,\n            }),\n        Transaction::MarkFailed => {\n            let (deadline, reason) = request.timeout;\n            let fails = !request.completed && !request.failed && now > deadline;\n            request.failed |= fails;\n            fails.then_some(ChainFact::Failed { e3, reason })\n        }\n        Transaction::SettleFailure => (request.failed\n            && !std::mem::replace(&mut request.settled, true))\n        .then_some(ChainFact::FailureSettled { e3 }),\n        // The slashing manager takes T votes; this policy expels the member.\n        Transaction::ProposeSlash { accused, votes, .. } => {\n            let quorum = request.params.committee_size.values().threshold;\n            (votes.len() >= quorum && request.expelled.insert(*accused)).then_some(\n                ChainFact::MemberExpelled {\n                    e3,\n                    member: *accused,\n                },\n            )\n        }\n    };\n    let ciphertext = match (&fact, &submission.transaction) {\n        (Some(_), Transaction::PublishCommittee(publication)) => {\n            let params = request.params;\n            Some(self.jobs.ciphertext(e3, &params, publication.public_key))\n        }\n        _ => None,\n    };\n    let settled = matches!(fact, Some(ChainFact::FailureSettled { .. }));\n    if let Some(fact) = fact {\n        let at = self.now + self.delay();\n        self.chain(at, fact);\n    }\n    if settled {\n        // Governance closes the E3 in its slashing manager after settlement.\n        let at = self.now + self.delay();\n        self.chain(at, ChainFact::DependenciesReleased { e3 });\n    }\n    if let Some(ciphertext) = ciphertext {\n        self.available.insert(ciphertext.hash, ciphertext);\n        let at = self.ciphertext_at.max(self.now + 100);\n        let ready = ChainFact::CiphertextReady {\n            e3,\n            ciphertext: DataRef {\n                hash: ciphertext.hash,\n                locator: Default::default(),\n            },\n            deadline: at + 100_000,\n        };\n        self.chain(at, ready);\n    }\n    self.submissions.push(submission);\n}"
   },
-  "crates/testing/sim/src/lib.rs#L473": {
-    "start": 473,
-    "anchor": 473,
+  "crates/testing/sim/src/lib.rs#L475": {
+    "start": 475,
+    "anchor": 475,
     "text": "fn schedule_tick(&mut self, node: usize) {\n    let Some(at) = self.nodes[node].node().next_deadline() else {\n        return;\n    };\n    if self.ticks[node] != Some(at) {\n        self.ticks[node] = Some(at);\n        self.schedule(at, node, Input::Tick, None);\n    }\n}"
   },
   "crates/testing/sim/src/real_jobs.rs#L18": {
@@ -2199,14 +2199,14 @@ const snippets = {
     "anchor": 167,
     "text": "#[test]\nfn no_member_sends_two_different_keys_or_shares() {\n    for size in [\n        CiphernodesCommitteeSize::Minimum,\n        CiphernodesCommitteeSize::Micro,\n    ] {\n        for seed in 0..16 {\n            let (sim, members) = run(size, seed);\n            let case = format!(\"{size:?} seed {seed}\");\n            let mut keys: BTreeMap<Address, BTreeSet<_>> = BTreeMap::new();\n            let mut shares: BTreeMap<(Address, Address), BTreeSet<_>> = BTreeMap::new();\n            for message in sim.gossip() {\n                match &message.body {\n                    Body::Dkg(DkgMessage::EncryptionKey(key)) => {\n                        keys.entry(message.sender).or_default().insert(key.key);\n                    }\n                    Body::Dkg(DkgMessage::Shares(dealt)) => {\n                        let pair = (message.sender, dealt.recipient);\n                        shares.entry(pair).or_default().insert(dealt.shares);\n                    }\n                    Body::Dkg(\n                        DkgMessage::Ready(_)\n                        | DkgMessage::Roster(_)\n                        | DkgMessage::DecryptionKey(_)\n                        | DkgMessage::Keyshare(_)\n                        | DkgMessage::NodeFold(_),\n                    )\n                    | Body::Decryption(_)\n                    | Body::Accusation(_) => {}\n                }\n            }\n            assert_eq!(\n                keys.len(),\n                members.len(),\n                \"{case}: every member sent its key\"\n            );\n            assert!(\n                keys.values().all(|sent| sent.len() == 1),\n                \"{case}: two keys\"\n            );\n            let pairs = members.len() * (members.len() - 1);\n            assert_eq!(\n                shares.len(),\n                pairs,\n                \"{case}: every dealer reached every member\"\n            );\n            assert!(\n                shares.values().all(|sent| sent.len() == 1),\n                \"{case}: two shares\"\n            );\n        }\n    }\n}"
   },
-  "crates/testing/sim/src/tests/mod.rs#L24": {
-    "start": 24,
-    "anchor": 24,
+  "crates/testing/sim/src/tests/mod.rs#L26": {
+    "start": 26,
+    "anchor": 26,
     "text": "const FAULTS: Faults = Faults {\n    crash: 0.1,\n    max_delay: 5,\n    duplicate: 0.2,\n    drop: 0.1,\n};"
   },
-  "crates/testing/sim/src/tests/mod.rs#L39": {
-    "start": 39,
-    "anchor": 39,
+  "crates/testing/sim/src/tests/mod.rs#L41": {
+    "start": 41,
+    "anchor": 41,
     "text": "fn committee_with<J: Jobs>(size: CiphernodesCommitteeSize, seed: u64, jobs: J) -> Sim<J> {\n    let operators: Vec<u64> = (1..=size.values().n as u64 + 1).collect();\n    let mut sim = Sim::with_jobs(seed, &operators, FAULTS, jobs);\n    sim.set_chain_lag(0, 30);\n    // A request snapshots the slashing manager and the vote validity, which accusations use.\n    let manager = Address::repeat_byte(0x5a);\n    sim.chain(0, ChainFact::SlashingManager { manager });\n    sim.chain(0, ChainFact::VoteValidity { secs: 3_600 });\n    for operator in operators.iter().map(|operator| address(*operator)) {\n        sim.chain(\n            0,\n            ChainFact::OperatorActive {\n                operator,\n                active: true,\n            },\n        );\n        let balance = U256::from(10);\n        sim.chain(0, ChainFact::TicketBalance { operator, balance });\n        sim.chain(\n            0,\n            ChainFact::BondOwner {\n                operator,\n                owner: operator,\n            },\n        );\n        sim.chain(\n            0,\n            ChainFact::OperatorEnabled {\n                operator,\n                enabled: true,\n            },\n        );\n    }\n    sim.chain(\n        1,\n        ChainFact::E3Requested {\n            e3: e3(1),\n            params: params(size),\n            interfold: INTERFOLD,\n            attestation: ATTESTATION,\n            request: REQUEST,\n            committee_deadline: COMMITTEE_DEADLINE,\n            seed: None,\n        },\n    );\n    sim.chain(\n        5,\n        ChainFact::SeedReady {\n            e3: e3(1),\n            seed: CommitteeSeed {\n                seed: U256::from(seed),\n                deadline: COMMITTEE_DEADLINE,\n            },\n        },\n    );\n    sim.set_ciphertext_at(TIMING.deadline + 500);\n    sim\n}"
   },
   "rust-toolchain.toml": {

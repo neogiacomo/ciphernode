@@ -1,13 +1,16 @@
 "use strict";
 
-// Saving and sharing a run. The server keeps each run as a recipe: the setup it started from, then
+// Saving and sharing a run. The world keeps each run as a recipe: the setup it started from, then
 // every change since, in order, steps included. The world is deterministic, so the same recipe
 // rebuilds the same world, at the same moment. A link carries the recipe, with the E3 and the row
-// on screen, packed into its address: http://127.0.0.1:4747/#run=1.… A saved run is such a link,
-// kept under a name in this browser's storage until it is deleted.
+// on screen, packed into its address: http://127.0.0.1:4747/#run=1.… on a desktop, or this page's
+// own address on the published site. A saved run is such a link, kept under a name in this
+// browser's storage until it is deleted.
 
-/// Where a colleague's playground runs unless they chose a port.
-const SHARE_ORIGIN = "http://127.0.0.1:4747";
+/// The page a link opens: the published playground itself, or, from a desktop, the playground a
+/// colleague runs, at its usual address unless they chose a port.
+const SHARE_PAGE =
+  WORLD === "browser" ? location.origin + location.pathname : "http://127.0.0.1:4747/";
 const RUN_LINK = "#run=";
 const RUN_FORMAT = "1";
 /// Longer links than this may not survive every chat: a file is safer.
@@ -65,11 +68,11 @@ function describe(recipe) {
 
 /// This run as it is now, from the server: its recipe and what is on screen, as a link.
 async function capture() {
-  const response = await fetch("/api/recipe");
+  const response = await world("api/recipe");
   if (!response.ok) throw new Error(`the playground answered ${response.status}`);
   const recipe = await response.json();
   sharing.shared = { recipe, view: { focus: view.focus, selected: view.selected } };
-  sharing.link = `${SHARE_ORIGIN}/${RUN_LINK}${RUN_FORMAT}.${await pack(sharing.shared)}`;
+  sharing.link = `${SHARE_PAGE}${RUN_LINK}${RUN_FORMAT}.${await pack(sharing.shared)}`;
   sharing.summary = `${describe(recipe)}, up to ${fmt(store.now)} s`;
   const selected = store.byId.get(view.selected);
   const where = selected

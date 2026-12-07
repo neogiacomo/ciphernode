@@ -170,7 +170,11 @@ const workspace = {
         "rand_chacha",
         "tokio"
       ],
-      "optional": []
+      "optional": [
+        "e3-crypto",
+        "e3-jobs",
+        "tokio"
+      ]
     },
     "e3-playground": {
       "description": "Watch and steer a simulated committee of v2 nodes in the browser",
@@ -182,10 +186,12 @@ const workspace = {
         "e3-engine",
         "e3-protocol",
         "e3-sim",
+        "getrandom",
         "rand",
         "rand_chacha",
         "serde",
-        "serde_json"
+        "serde_json",
+        "wasm-bindgen"
       ],
       "optional": []
     }

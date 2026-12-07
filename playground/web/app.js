@@ -1,6 +1,6 @@
 "use strict";
 
-// The playground's page. The server holds the world; this page draws it and sends commands.
+// The playground's page. The world lives elsewhere; this page draws it and sends commands.
 // Each column is a lane (the chain, then one per operator), time runs down, and each row is one
 // thing the world delivered. Wires join a row to the row that sent what it delivered.
 //
@@ -8,6 +8,44 @@
 // inspector.js fills the panel on the right, settings.js the settings drawer, tour.js the tour.
 
 const $ = (id) => document.getElementById(id);
+
+/// Where the world runs: "server" when e3-playground serves this page and holds the world, or
+/// "browser" on the published site, where a worker in this page runs a world of its own.
+const WORLD = document.documentElement.dataset.world ?? "server";
+
+/// Asks the world what `fetch` would ask the server: `world("api/state?…")`. In the browser the
+/// worker answers, from the same Rust, built to WebAssembly.
+const world = WORLD === "browser" ? inPage() : (url, init) => fetch(url, init);
+
+function inPage() {
+  const worker = new Worker("worker.js", { type: "module" });
+  const waiting = new Map();
+  let asked = 0;
+  worker.addEventListener("message", ({ data }) => {
+    const reply = waiting.get(data.id);
+    waiting.delete(data.id);
+    const headers = { "Content-Type": "application/json" };
+    reply?.resolve(new Response(data.body, { status: data.status, headers }));
+  });
+  // A world that cannot start, or that stopped, answers nothing more.
+  worker.addEventListener("error", (event) => {
+    event.preventDefault();
+    for (const reply of waiting.values()) reply.reject(new Error(event.message));
+    waiting.clear();
+  });
+  return (url, init = {}) =>
+    new Promise((resolve, reject) => {
+      const id = ++asked;
+      waiting.set(id, { resolve, reject });
+      worker.postMessage({ id, method: init.method ?? "GET", url, body: init.body ?? "" });
+    });
+}
+
+/// What the page says when its world does not answer.
+const SILENT =
+  WORLD === "browser"
+    ? "The world in this page stopped. Reload the page to start a new one."
+    : "The playground does not answer. Is e3-playground still running?";
 const ROW_H = 26;
 const GAP_H = 18;
 const TIME_W = 66;
@@ -160,7 +198,7 @@ function book(link) {
   if (!link) return null;
   const [page, section, title] = Array.isArray(link) ? link : [link.page, link.section, link.title];
   const anchor = el("a", "book", title);
-  anchor.href = `/explorer/#book/${page}/${section}`;
+  anchor.href = `../explorer/#book/${page}/${section}`;
   // One tab for the book, which its scenario links can name this tab back from.
   anchor.target = "e3-book";
   return anchor;
@@ -244,14 +282,14 @@ async function post(command, options) {
 async function deliver(command, { animate = false, quiet = false } = {}) {
   let reply;
   try {
-    const response = await fetch("/api/command", {
+    const response = await world("api/command", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ since: store.cursor, run: store.run ?? 0, command }),
     });
     reply = await response.json();
   } catch {
-    toast("The playground does not answer. Is e3-playground still running?", true);
+    toast(SILENT, true);
     stopPlaying();
     return null;
   }
@@ -262,10 +300,10 @@ async function deliver(command, { animate = false, quiet = false } = {}) {
 
 async function load() {
   try {
-    const response = await fetch(`/api/state?since=${store.cursor}&run=${store.run ?? 0}`);
+    const response = await world(`api/state?since=${store.cursor}&run=${store.run ?? 0}`);
     absorb(await response.json(), false);
   } catch {
-    toast("The playground does not answer. Is e3-playground still running?", true);
+    toast(SILENT, true);
   }
 }
 

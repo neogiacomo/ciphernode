@@ -1,13 +1,13 @@
 @font-face {
   font-family: OpenMono;
-  src: url("/fonts/openmono-regular-latin.woff2") format("woff2");
+  src: url("fonts/openmono-regular-latin.woff2") format("woff2");
   font-weight: 400;
   font-display: swap;
 }
 
 @font-face {
   font-family: OpenMono;
-  src: url("/fonts/openmono-bold-latin.woff2") format("woff2");
+  src: url("fonts/openmono-bold-latin.woff2") format("woff2");
   font-weight: 700;
   font-display: swap;
 }
@@ -15,7 +15,7 @@
 /* The OpenCode wordmark font has just c, d, e, n, o and p. Other letters need OpenMono. */
 @font-face {
   font-family: OpenCode;
-  src: url("/fonts/opencode-wordmark.woff2") format("woff2");
+  src: url("fonts/opencode-wordmark.woff2") format("woff2");
   font-weight: 400;
   font-display: swap;
   unicode-range: U+0063-0065, U+006E-0070;
@@ -2097,6 +2097,12 @@ body.busy #next {
 }
 
 /* ---- Sharing a run ---- */
+
+/* What only one kind of playground says: the one e3-playground serves, or the published one. */
+:root[data-world="browser"] [data-world-only="server"],
+:root[data-world="server"] [data-world-only="browser"] {
+  display: none;
+}
 
 .share-row {
   display: flex;

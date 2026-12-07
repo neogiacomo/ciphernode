@@ -371,7 +371,7 @@ function stateBlock(event) {
   button.addEventListener("click", async () => {
     button.disabled = true;
     try {
-      const response = await fetch(`/api/inspect?event=${event.id}&run=${store.run}`);
+      const response = await world(`api/inspect?event=${event.id}&run=${store.run}`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
       view.inspection = { id: event.id, data };

@@ -5,24 +5,15 @@
 // or FITNESS FOR A PARTICULAR PURPOSE.
 
 //! The ciphernode playground: a committee of simulated operators in one process, each running the
-//! v2 node's machine and engine, drawn and steered in the browser.
+//! v2 node's machine and engine, drawn and steered in the browser. This binary serves it on the
+//! loopback interface.
 
-mod contracts;
-mod server;
-mod settings;
-mod view;
-mod world;
-
-#[cfg(test)]
-mod tests;
-
-use settings::Setup;
+use e3_playground::{serve, Setup, World};
 use std::{
     net::TcpListener,
     process::{Command, ExitCode},
     time::{SystemTime, UNIX_EPOCH},
 };
-use world::World;
 
 const DEFAULT_PORT: u16 = 4747;
 
@@ -83,7 +74,7 @@ fn main() -> ExitCode {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or_default();
-    match server::serve(listener, World::new(Setup::default(), run)) {
+    match serve(listener, World::new(Setup::default(), run)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("the server stopped: {error}");

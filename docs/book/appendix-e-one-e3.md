@@ -117,6 +117,6 @@ For the delivery rules behind the trace, read [`Sim::act`] and [`Sim::submit`].
 
 Previous: [Appendix D. Dependencies](appendix-d-dependencies.md) · [Contents](README.md)
 
-[`Sim::act`]: ../../crates/testing/sim/src/lib.rs#L308
-[`Sim::submit`]: ../../crates/testing/sim/src/lib.rs#L368
-[`Sim::schedule_tick`]: ../../crates/testing/sim/src/lib.rs#L473
+[`Sim::act`]: ../../crates/testing/sim/src/lib.rs#L310
+[`Sim::submit`]: ../../crates/testing/sim/src/lib.rs#L370
+[`Sim::schedule_tick`]: ../../crates/testing/sim/src/lib.rs#L475

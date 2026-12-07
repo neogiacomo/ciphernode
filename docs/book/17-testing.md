@@ -191,16 +191,16 @@ Previous: [16. Starting, stopping, operating](16-operating.md) · [Contents](REA
 [`slash_evidence_matches_the_current_node`]: ../../crates/protocol/src/accusation/tests.rs#L64
 [`the_attestation_bundle_matches_the_mainnet_encoder`]:
   ../../crates/ciphernode/chain/src/writer/tests.rs#L684
-[`Sim`]: ../../crates/testing/sim/src/lib.rs#L115
-[`SimNode::apply`]: ../../crates/testing/sim/src/lib.rs#L56
-[`Faults`]: ../../crates/testing/sim/src/lib.rs#L101
-[`Sim::run_until`]: ../../crates/testing/sim/src/lib.rs#L215
-[`Sim::deliver`]: ../../crates/testing/sim/src/lib.rs#L280
-[`Sim::submit`]: ../../crates/testing/sim/src/lib.rs#L368
+[`Sim`]: ../../crates/testing/sim/src/lib.rs#L117
+[`SimNode::apply`]: ../../crates/testing/sim/src/lib.rs#L58
+[`Faults`]: ../../crates/testing/sim/src/lib.rs#L103
+[`Sim::run_until`]: ../../crates/testing/sim/src/lib.rs#L217
+[`Sim::deliver`]: ../../crates/testing/sim/src/lib.rs#L282
+[`Sim::submit`]: ../../crates/testing/sim/src/lib.rs#L370
 [`MockJobs`]: ../../crates/testing/sim/src/jobs.rs#L32
 [`RealJobs`]: ../../crates/testing/sim/src/real_jobs.rs#L18
-[`FAULTS`]: ../../crates/testing/sim/src/tests/mod.rs#L24
-[`committee_with`]: ../../crates/testing/sim/src/tests/mod.rs#L39
+[`FAULTS`]: ../../crates/testing/sim/src/tests/mod.rs#L26
+[`committee_with`]: ../../crates/testing/sim/src/tests/mod.rs#L41
 [`members_that_accept_a_roster_accept_the_same_one`]: ../../crates/testing/sim/src/tests/dkg.rs#L73
 [`no_member_sends_two_different_keys_or_shares`]: ../../crates/testing/sim/src/tests/dkg.rs#L167
 [`the_committee_publishes_one_key_and_every_member_sees_the_dkg_end`]:

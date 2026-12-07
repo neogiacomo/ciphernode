@@ -5,17 +5,17 @@
 // or FITNESS FOR A PARTICULAR PURPOSE.
 
 //! A small HTTP server on the loopback interface: the page and its assets, the repository's
-//! architecture explorer (so the page can open the book), and a JSON API over one shared world.
+//! architecture explorer (so the page can open the book), and the JSON API of `api` over one
+//! shared world.
 //!
 //! Only this machine can connect. A web page elsewhere could still make the browser send requests
 //! here, so the server answers only requests addressed to its own host and port, and takes
 //! commands only as JSON from its own origin.
 
 use crate::{
-    settings::Setup,
-    world::{Move, Ran, Recipe, Until, World, MAX_RUN, VERSION},
+    api::{self, Answer},
+    world::World,
 };
-use serde::{Deserialize, Serialize};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
@@ -98,13 +98,6 @@ impl Request {
             .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
     }
-
-    fn param(&self, name: &str) -> Option<u64> {
-        self.query.split('&').find_map(|pair| {
-            let (key, value) = pair.split_once('=')?;
-            (key == name).then(|| value.parse().ok()).flatten()
-        })
-    }
 }
 
 struct Response {
@@ -124,13 +117,8 @@ impl Response {
         }
     }
 
-    fn json(status: u16, value: &impl Serialize) -> Self {
-        let body = serde_json::to_vec(value).expect("the views serialize");
-        Self::new(status, "application/json", body)
-    }
-
     fn error(status: u16, message: &str) -> Self {
-        Self::json(status, &Reply::<()>::failed(message.to_owned()))
+        Answer::error(status, message).into()
     }
 
     fn page(content_type: &'static str, body: impl Into<Vec<u8>>) -> Self {
@@ -138,6 +126,12 @@ impl Response {
             policy: true,
             ..Self::new(200, content_type, body)
         }
+    }
+}
+
+impl From<Answer> for Response {
+    fn from(answer: Answer) -> Self {
+        Self::new(answer.status, "application/json", answer.body)
     }
 }
 
@@ -248,27 +242,9 @@ fn route(shared: &Shared, request: &Request) -> Response {
         ("GET", "/fonts/openmono-bold-latin.woff2") => Response::page("font/woff2", FONT_BOLD),
         ("GET", "/fonts/opencode-wordmark.woff2") => Response::page("font/woff2", WORDMARK),
         ("GET", "/favicon.svg") => Response::new(200, SVG, ICON),
-        ("GET", "/api/state") => {
-            let world = shared.world.lock().expect("the world lock");
-            let since = since(&world, request.param("run"), request.param("since"));
-            Response::json(200, &world.state(since))
-        }
-        // The run so far, as the recipe that rebuilds it: what a shared link carries.
-        ("GET", "/api/recipe") => {
-            let world = shared.world.lock().expect("the world lock");
-            Response::json(200, &world.recipe())
-        }
-        ("GET", "/api/inspect") => {
-            let world = shared.world.lock().expect("the world lock");
-            let inspection = request
-                .param("event")
-                .and_then(|event| world.inspect(event));
-            match inspection {
-                Some(inspection) if request.param("run") == Some(world.run_id()) => {
-                    Response::json(200, &inspection)
-                }
-                _ => Response::error(404, "no such step in this run"),
-            }
+        ("GET", "/api/state" | "/api/recipe" | "/api/inspect") => {
+            let mut world = shared.world.lock().expect("the world lock");
+            api::answer(&mut world, "GET", &request.path, &request.query, &[]).into()
         }
         ("POST", "/api/command") => command(shared, request),
         ("GET", path) if path == "/explorer" || path.starts_with("/explorer/") => {
@@ -296,14 +272,6 @@ fn asset(name: &str, built: &str) -> Vec<u8> {
         .then(|| std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("web").join(name)).ok())
         .flatten();
     live.unwrap_or_else(|| built.as_bytes().to_vec())
-}
-
-/// The events a client has not seen: all of them if it saw another run.
-fn since(world: &World, run: Option<u64>, since: Option<u64>) -> u64 {
-    match run == Some(world.run_id()) {
-        true => since.unwrap_or(0),
-        false => 0,
-    }
 }
 
 /// Files of the architecture explorer, read from the repository.
@@ -339,64 +307,6 @@ fn explorer(shared: &Shared, file: &str) -> Response {
     }
 }
 
-#[derive(Deserialize)]
-struct Envelope {
-    #[serde(default)]
-    since: u64,
-    #[serde(default)]
-    run: u64,
-    command: Command,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-enum Command {
-    /// A new world.
-    Reset {
-        setup: Setup,
-    },
-    /// The world a shared run's recipe makes.
-    Replay {
-        recipe: Recipe,
-    },
-    /// Deliver the next `count` things in flight.
-    Step {
-        count: usize,
-    },
-    Run {
-        until: Until,
-    },
-    /// A change the world's recipe records: a request, a fault, a setting, or an action on an
-    /// item in flight.
-    #[serde(untagged)]
-    Move(Move),
-}
-
-#[derive(Serialize)]
-struct Reply<S> {
-    ok: bool,
-    error: Option<String>,
-    ran: Option<Ran>,
-    /// The E3 a request asked for: on chain once its call lands.
-    requested: Option<u64>,
-    /// Something the page should say, as when a shared run comes from another playground.
-    note: Option<String>,
-    state: Option<S>,
-}
-
-impl Reply<()> {
-    fn failed(error: String) -> Self {
-        Self {
-            ok: false,
-            error: Some(error),
-            ran: None,
-            requested: None,
-            note: None,
-            state: None,
-        }
-    }
-}
-
 fn command(shared: &Shared, request: &Request) -> Response {
     if let Some(origin) = request.header("origin") {
         let ours = origin
@@ -412,64 +322,14 @@ fn command(shared: &Shared, request: &Request) -> Response {
     if !json {
         return Response::error(415, "commands are JSON");
     }
-    let envelope: Envelope = match serde_json::from_slice(&request.body) {
-        Ok(envelope) => envelope,
-        Err(error) => return Response::error(400, &format!("a malformed command: {error}")),
-    };
     let mut world = shared.world.lock().expect("the world lock");
-    let mut since = since(&world, Some(envelope.run), Some(envelope.since));
-    let mut requested = None;
-    let mut note = None;
-    let outcome: Result<Option<Ran>, String> = match envelope.command {
-        Command::Reset { setup } => setup.check().map(|()| {
-            let run = world.run_id() + 1;
-            *world = World::new(setup, run);
-            since = 0;
-            None
-        }),
-        Command::Replay { recipe } => World::replay(&recipe, world.run_id() + 1).map(|replayed| {
-            if recipe.version != VERSION {
-                note = Some(format!(
-                    "This run was recorded by playground {}, and this one is {VERSION}: it \
-                         may not replay to the same world.",
-                    recipe.version
-                ));
-            }
-            *world = replayed;
-            since = 0;
-            None
-        }),
-        Command::Step { count } => {
-            let count = count.clamp(1, MAX_RUN);
-            world.make(Move::Steps { count }).map(|made| made.ran)
-        }
-        Command::Run { until } => world.run(&until).map(Some),
-        Command::Move(change) => world.make(change).map(|made| {
-            requested = made.requested;
-            made.ran
-        }),
-    };
-    let (ok, error, ran) = match outcome {
-        Ok(ran) => (true, None, ran),
-        Err(error) => (false, Some(error), None),
-    };
-    let status = if ok { 200 } else { 409 };
-    Response::json(
-        status,
-        &Reply {
-            ok,
-            error,
-            ran,
-            requested,
-            note,
-            state: Some(world.state(since)),
-        },
-    )
+    api::answer(&mut world, "POST", "/api/command", "", &request.body).into()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::Setup;
 
     fn shared() -> Shared {
         Shared {

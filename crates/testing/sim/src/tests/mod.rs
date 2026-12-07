@@ -9,6 +9,8 @@
 
 mod accusations;
 mod crashes;
+// One of its tests runs the real jobs.
+#[cfg(feature = "real-jobs")]
 mod decryption;
 mod dkg;
 

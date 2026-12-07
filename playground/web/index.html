@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-world="server">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -8,15 +8,15 @@
       content="Step a simulated committee of Ciphernode v2 nodes, one input at a time."
     />
     <title>Playground · Ciphernode v2</title>
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="mask-icon" href="/favicon.svg" color="#3a5e3c" />
-    <script src="/theme.js"></script>
-    <link rel="stylesheet" href="/app.css" />
-    <script defer src="/app.js"></script>
-    <script defer src="/inspector.js"></script>
-    <script defer src="/settings.js"></script>
-    <script defer src="/tour.js"></script>
-    <script defer src="/share.js"></script>
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="mask-icon" href="favicon.svg" color="#3a5e3c" />
+    <script src="theme.js"></script>
+    <link rel="stylesheet" href="app.css" />
+    <script defer src="app.js"></script>
+    <script defer src="inspector.js"></script>
+    <script defer src="settings.js"></script>
+    <script defer src="tour.js"></script>
+    <script defer src="share.js"></script>
   </head>
   <body>
     <header class="masthead">
@@ -43,7 +43,7 @@
         <button id="help-button" class="btn" type="button" aria-expanded="false">
           <span class="label-long">How to read this</span><span class="label-short">Help</span>
         </button>
-        <a class="link" href="/explorer/#book/readme" target="_blank" rel="noopener"
+        <a class="link" href="../explorer/#book/readme" target="_blank" rel="noopener"
           ><span class="label-long">Read the book</span><span class="label-short">Book</span> ↗</a
         >
         <div id="theme" class="segmented" role="group" aria-label="Theme">
@@ -292,10 +292,16 @@
           A long link may not survive every chat: send the file instead.
         </p>
         <p class="muted">
-          The link holds the whole run: it opens even once the run is gone from here. They open it
-          with their playground running (<code>cargo run -p e3-playground</code>) on its usual
-          port, 4747. On another port, they paste it below, in their own Save or share. Or send
-          the run as a file:
+          The link holds the whole run: it opens even once the run is gone from here.
+          <span data-world-only="server">
+            They open it with their playground running (<code>cargo run -p e3-playground</code>)
+            on its usual port, 4747. On another port, they paste it below, in their own Save or
+            share.
+          </span>
+          <span data-world-only="browser">
+            It opens this playground, which rebuilds the run in their own browser.
+          </span>
+          Or send the run as a file:
           <button id="share-download" class="link" type="button">download it</button>.
         </p>
         <h3 class="eyebrow">Open a run someone shared</h3>
