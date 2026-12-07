@@ -49,7 +49,8 @@ function savePrefs() {
   } catch {}
 }
 
-const drawer = { tab: "network", timer: null, network: null, timing: null };
+/// `redraw` waits for the focus to leave the drawer, after an answer came while it was in it.
+const drawer = { tab: "network", timer: null, network: null, timing: null, redraw: null };
 
 function openSettings(tab) {
   if (tab) drawer.tab = tab;
@@ -285,11 +286,16 @@ async function applyNetwork(network) {
 function answered(reply) {
   const panel = $("settings-panel");
   if (!panel.contains(document.activeElement)) renderSettings();
-  else {
-    const later = () => {
-      if (!panel.contains(document.activeElement)) renderSettings();
-    };
-    panel.addEventListener("focusout", () => setTimeout(later), { once: true });
+  else if (!drawer.redraw) {
+    // The focus can move from field to field: the drawer waits until it leaves all of them.
+    drawer.redraw = () =>
+      setTimeout(() => {
+        if (!drawer.redraw || panel.contains(document.activeElement)) return;
+        panel.removeEventListener("focusout", drawer.redraw);
+        drawer.redraw = null;
+        renderSettings();
+      });
+    panel.addEventListener("focusout", drawer.redraw);
   }
   if (reply?.ok) saved();
 }

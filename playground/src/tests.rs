@@ -984,3 +984,27 @@ fn a_slash_after_the_release_is_refused() {
     let landed = contracts.execute(address(4), e3(1), &slash(address(3), 3_710), 200);
     assert_eq!(landed.err(), Some("already released"));
 }
+
+#[test]
+fn a_run_at_its_delivery_limit_can_still_move_the_clock() {
+    let mut world = world(Setup::default());
+    until(&mut world, Until::Idle);
+    world.delivered_already(1_000_000);
+    // Nothing is in flight: the clock moves, and nothing needs delivering.
+    let at = world.state(0).now + 60;
+    let ran = world.run(&Until::Time { at }).expect("a wait");
+    assert!(ran.reached);
+    assert_eq!(ran.steps, 0);
+    assert_eq!(world.state(0).now, at);
+    // A run that needs a delivery says why it cannot have one.
+    world
+        .make(Move::Request {
+            terms: Terms::default(),
+        })
+        .expect("a request");
+    let Err(error) = world.make(Move::Steps { count: 1 }) else {
+        panic!("a delivery past the limit");
+    };
+    assert!(error.contains("at most 1000000 things"), "{error}");
+}
+

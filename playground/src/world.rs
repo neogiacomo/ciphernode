@@ -536,18 +536,26 @@ impl World {
 
     /// As `run`, delivering at most `limit` things: a replay's waits get what is left of its budget.
     pub(crate) fn run_within(&mut self, until: &Until, limit: usize) -> Result<Ran, String> {
-        // A run past what a replay takes could be saved, and never opened again.
+        // A run past what a replay takes could be saved, and never opened again. A run with no
+        // deliveries left can still move the clock, as a replay's wait can.
         self.room(0)?;
-        if self.delivered >= MAX_STEPS {
+        let left = MAX_STEPS.saturating_sub(self.delivered);
+        let before = self.now;
+        let ran = self.advance(until, limit.min(left))?;
+        self.record_run(until, &ran, before);
+        // What stopped it short was what a replay takes, not the caller's limit.
+        if !ran.reached && ran.steps == left && left < limit {
             return Err(format!(
                 "a run delivers at most {MAX_STEPS} things: save or share it, then start over"
             ));
         }
-        let limit = limit.min(MAX_STEPS - self.delivered);
-        let before = self.now;
-        let ran = self.advance(until, limit)?;
-        self.record_run(until, &ran, before);
         Ok(ran)
+    }
+
+    /// As if the run had delivered `steps` things already: a test reaches the limit at once.
+    #[cfg(test)]
+    pub(crate) fn delivered_already(&mut self, steps: usize) {
+        self.delivered = steps;
     }
 
     fn advance(&mut self, until: &Until, limit: usize) -> Result<Ran, String> {
