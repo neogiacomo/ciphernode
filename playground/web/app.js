@@ -319,7 +319,7 @@ function absorb(state, animate) {
   renderControls();
   renderPanel();
   renderSettingsLive();
-  if (view.follow && added.length) scrollToEnd();
+  if (added.length) followDelivery(added, animate);
   document.dispatchEvent(new CustomEvent("world", { detail: { added } }));
 }
 
@@ -368,8 +368,107 @@ function layout() {
 }
 
 function scrollToEnd() {
+  cancelGlide();
   const board = $("board");
   board.scrollTop = board.scrollHeight;
+}
+
+/// The board's own glide. The browser's smooth scroll stops when the lane cards or what is in
+/// flight are redrawn, which every delivery does; this one sets the position each frame.
+let glide = null;
+
+function cancelGlide() {
+  if (glide) cancelAnimationFrame(glide);
+  glide = null;
+}
+
+/// Scrolls the board to `left` and `top`, gliding there over a quarter second unless `smooth` is
+/// false or the reader prefers less motion.
+function scrollBoard(left, top, smooth) {
+  cancelGlide();
+  const board = $("board");
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!smooth || still) {
+    board.scrollTo(Math.max(0, left), Math.max(0, top));
+    return;
+  }
+  const from = { left: board.scrollLeft, top: board.scrollTop, at: performance.now() };
+  const frame = (now) => {
+    const t = Math.min(1, (now - from.at) / 260);
+    const ease = 1 - (1 - t) ** 3;
+    board.scrollLeft = from.left + (Math.max(0, left) - from.left) * ease;
+    board.scrollTop = from.top + (Math.max(0, top) - from.top) * ease;
+    glide = t < 1 ? requestAnimationFrame(frame) : null;
+  };
+  glide = requestAnimationFrame(frame);
+}
+
+/// Shows what was just delivered, wherever the board is scrolled: brings its row into view, and
+/// flashes the card of the node that took it. With Follow off, the view stays where it is, unless
+/// it was already at the newest row.
+function followDelivery(added, animate) {
+  const last = [...added].reverse().find((event) => view.rowOf.has(event.id));
+  if (!last) return;
+  if (!prefs.view.track) {
+    if (view.follow) scrollToEnd();
+    return;
+  }
+  view.follow = true;
+  const quick = tourActive() || !prefs.view.motion || (view.playing && view.speed > 4);
+  bringIntoView(last.id, quick ? "auto" : "smooth");
+  if (animate && prefs.view.motion) flashCard(last.lane);
+}
+
+/// Scrolls the board as little as it takes to show a row: its mark and its words, and the mark of
+/// the row that sent it when both fit on screen.
+function bringIntoView(id, behavior = "smooth") {
+  const index = view.rowOf.get(id);
+  const event = store.byId.get(id);
+  if (index === undefined || !event) return;
+  const board = $("board");
+  const margin = 12;
+  // Vertically, rows show between the cards and what is in flight.
+  const heads = $("heads").offsetHeight;
+  const band = $("band").offsetHeight;
+  const y = heads + view.rows[index].top;
+  let top = board.scrollTop;
+  if (y < top + heads + margin) top = y - heads - margin;
+  else if (y + ROW_H > top + board.clientHeight - band - margin) {
+    top = y + ROW_H - board.clientHeight + band + margin;
+  }
+  // Horizontally, past the time column: the whole lane, so its card shows too, and the words.
+  const x = laneX(event.lane);
+  const half = view.laneW / 2;
+  const label = view.rowEls.get(id)?.querySelector(".label");
+  const words = label
+    ? [label.offsetLeft, label.offsetLeft + Math.min(label.offsetWidth, 280)]
+    : [x, x + 220];
+  let from = Math.min(x - half, words[0]);
+  let to = Math.max(x + half, words[1]);
+  const room = board.clientWidth - TIME_W - 2 * margin;
+  const cause = store.byId.get(event.cause);
+  if (cause && view.rowOf.has(cause.id)) {
+    const sender = laneX(cause.lane);
+    if (Math.max(to, sender + 24) - Math.min(from, sender - 24) <= room) {
+      from = Math.min(from, sender - 24);
+      to = Math.max(to, sender + 24);
+    }
+  }
+  if (to - from > room) to = from + room;
+  let left = board.scrollLeft;
+  if (from < left + TIME_W + margin) left = from - TIME_W - margin;
+  else if (to > left + board.clientWidth - margin) left = to - board.clientWidth + margin;
+  // A long way is a jump, not a glide.
+  const far =
+    Math.abs(top - board.scrollTop) > 2 * board.clientHeight ||
+    Math.abs(left - board.scrollLeft) > 2 * board.clientWidth;
+  scrollBoard(left, top, behavior === "smooth" && !far);
+}
+
+/// The card of the node that took the latest delivery flashes once.
+function flashCard(lane) {
+  const index = lane === 0 ? 0 : view.order.indexOf(lane) + 1;
+  $("heads").querySelectorAll(".card")[index]?.classList.add("acted");
 }
 
 // ---- Rows ---------------------------------------------------------------------------------
@@ -768,7 +867,7 @@ function reveal(id, behavior = "smooth") {
   if (x < left + TIME_W + 16 || x > left + board.clientWidth - 16) {
     left = x - (TIME_W + board.clientWidth) / 2;
   }
-  board.scrollTo({ top: Math.max(0, top), left: Math.max(0, left), behavior });
+  scrollBoard(left, top, behavior === "smooth");
 }
 
 function markSelection() {
@@ -1167,6 +1266,10 @@ function renderControls() {
     item.disabled = reason !== null;
     item.title = reason ?? "";
   }
+  $("follow").setAttribute("aria-pressed", String(prefs.view.track));
+  $("follow").title = prefs.view.track
+    ? "On: the board scrolls to each delivery, and its node's card flashes (F)"
+    : "Off: the board stays where you put it (F)";
   for (const button of $("speed").querySelectorAll("button")) {
     button.setAttribute("aria-pressed", String(Number(button.value) === view.speed));
   }
@@ -1230,7 +1333,6 @@ async function play() {
   if (view.playing) return stopPlaying();
   if (store.next === null || blocked()) return;
   view.playing = true;
-  view.follow = true;
   renderControls();
   while (view.playing) {
     const reply = await send({ op: "step", count: 1 }, { animate: true });
@@ -1242,11 +1344,23 @@ async function play() {
 
 async function step() {
   if (store.next === null || view.playing) return null;
-  view.follow = true;
   const reply = await send({ op: "step", count: 1 }, { animate: true });
   const last = [...store.events].reverse().find(visible);
   if (reply?.ok && last && view.selected !== null) select(last.id);
   return reply;
+}
+
+/// Follow on: the board shows each delivery. Off: it stays where it is. Turned on, it goes to the
+/// latest one at once.
+function toggleFollow() {
+  prefs.view.track = !prefs.view.track;
+  savePrefs();
+  renderControls();
+  const last = view.rows[view.rows.length - 1];
+  if (prefs.view.track && last) {
+    view.follow = true;
+    bringIntoView(last.event.id);
+  }
 }
 
 /// Runs this world again from time 0, after a second click: the first one arms the key.
@@ -1285,7 +1399,6 @@ async function runTo(spec) {
     idle: { kind: "idle" },
   }[kind];
   stopPlaying();
-  view.follow = true;
   const reply = await send({ op: "run", until });
   if (reply?.ok && reply.ran) {
     const { steps, reached } = reply.ran;
@@ -1713,6 +1826,7 @@ function setUp() {
   $("step").addEventListener("click", step);
   $("play").addEventListener("click", play);
   $("restart").addEventListener("click", startOver);
+  $("follow").addEventListener("click", toggleFollow);
   view.speed = prefs.view.speed ?? 2;
   $("speed").addEventListener("click", (event) => {
     if (!event.target.value) return;
@@ -1776,6 +1890,9 @@ function setUp() {
   board.addEventListener("scroll", () => {
     view.follow = board.scrollHeight - board.scrollTop - board.clientHeight < 60;
   });
+  for (const type of ["wheel", "touchstart", "pointerdown"]) {
+    board.addEventListener(type, cancelGlide, { passive: true });
+  }
   let resizing = null;
   window.addEventListener("resize", () => {
     clearTimeout(resizing);
@@ -1811,6 +1928,8 @@ function setUp() {
           ? view.rows[view.rows.length - 1]?.event.id
           : neighbour(view.selected, direction, false);
       if (id !== null && id !== undefined) select(id, { scroll: true });
+    } else if (event.key === "f") {
+      toggleFollow();
     } else if (event.key === "?") {
       help(true);
     }

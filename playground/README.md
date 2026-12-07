@@ -39,8 +39,10 @@ stopping at each phase on the row where it happens. A first visit offers the tou
   deadline, and flags for its faults and what it published. **+ E3** in the chain's lane requests
   another E3; the page follows it once its request lands.
 - **The console.** At the bottom: a display with the virtual time and what Step delivers next,
-  then Step, Play and its speed, Run to, and Start over, which runs the same world again from time
-  0 after a second click. A key that can do nothing now is greyed out, and says why on hover.
+  then Step, Play and its speed, Follow, Run to, and Start over, which runs the same world again
+  from time 0 after a second click. With Follow on, the board scrolls to each delivery, however
+  far you have scrolled, and the card of the node that took it flashes. A key that can do nothing
+  now is greyed out, and says why on hover.
 - **The inspector.** **Step** tells the selected row in one sentence, then folds the details: what
   came in, what the node did and where each effect went, what the engine committed with the outbox
   after it, and the node's state, rebuilt from its journal. **E3** has the focused E3's stages as a

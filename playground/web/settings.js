@@ -16,7 +16,7 @@ const DEFAULT_PREFS = {
     decryption_window: 3600,
   },
   world: { operators: 4, seed: 7, snapshot_every: 10, tickets: 10 },
-  view: { order: "party", refused: true, ticks: true, motion: true, speed: 2 },
+  view: { order: "party", refused: true, ticks: true, motion: true, speed: 2, track: true },
 };
 
 /// What each committee size fixes: N members, H dealers in the roster, T + 1 shares to decrypt.

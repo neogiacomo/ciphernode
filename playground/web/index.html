@@ -123,6 +123,9 @@
             <button type="button" value="20">20</button>
           </div>
         </div>
+        <button id="follow" class="key switch" type="button" aria-pressed="true">
+          <span class="led" aria-hidden="true"></span><span>Follow</span><kbd>F</kbd>
+        </button>
         <div class="menu">
           <button
             id="run-button"
@@ -193,7 +196,8 @@
           An operator's card shows its party badge in the focused E3 (P0 aggregates, a dash means
           the lottery left it out), whether it is up, and a track of where it is: ticket, key,
           shares, roster, keyshare, decryption, done. The console at the bottom delivers: Step,
-          Play and its speed, Run to, and Start over. A greyed-out key can do nothing now.
+          Play and its speed, Run to, and Start over. With Follow on, the board scrolls to each
+          delivery and its node's card flashes. A greyed-out key can do nothing now.
         </p>
         <div id="legend" class="legend"></div>
         <p>
@@ -205,8 +209,8 @@
           world to start.
         </p>
         <p>
-          Keys: <kbd>→</kbd> or <kbd>N</kbd> steps, <kbd>Space</kbd> plays, <kbd>J</kbd> and
-          <kbd>K</kbd> walk the rows, <kbd>Esc</kbd> closes.
+          Keys: <kbd>→</kbd> or <kbd>N</kbd> steps, <kbd>Space</kbd> plays, <kbd>F</kbd> turns
+          Follow on or off, <kbd>J</kbd> and <kbd>K</kbd> walk the rows, <kbd>Esc</kbd> closes.
         </p>
         <div class="help-actions">
           <button id="help-tour" class="btn btn-primary" type="button">Take the tour</button>

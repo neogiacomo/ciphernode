@@ -122,6 +122,7 @@ const DASHBOARD_TOUR = [
     title: "Going faster",
     text: [
       "Play delivers one thing after another, at the speed you pick. Run to delivers everything until a milestone of the focused E3: its committee, its key, its plaintext.",
+      "Follow, on by default, scrolls the board to each delivery and flashes its node's card, however far you have scrolled. Turn it off (F) to stay where you are.",
       "A key that can do nothing now is greyed out: hover it to see why. Start over, on the right, runs this world again from time 0.",
     ],
   },
