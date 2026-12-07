@@ -614,3 +614,12 @@ fn a_replay_refuses_what_its_world_cannot_do() {
     let error = World::replay(&recipe, 1).err().expect("too late");
     assert!(error.contains("the clock goes up to"), "{error}");
 }
+
+#[test]
+fn a_wait_delivers_no_more_than_its_limit() {
+    let mut world = world(Setup::default());
+    let ran = world
+        .run_within(&Until::Time { at: 1_000 }, 3)
+        .expect("a wait");
+    assert_eq!((ran.steps, ran.reached), (3, false));
+}

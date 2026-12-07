@@ -489,13 +489,18 @@ impl World {
 
     /// Delivers until `until`, and records what it delivered in the world's recipe.
     pub fn run(&mut self, until: &Until) -> Result<Ran, String> {
+        self.run_within(until, MAX_RUN)
+    }
+
+    /// As `run`, delivering at most `limit` things: a replay's waits get what is left of its budget.
+    pub(crate) fn run_within(&mut self, until: &Until, limit: usize) -> Result<Ran, String> {
         let before = self.now;
-        let ran = self.advance(until)?;
+        let ran = self.advance(until, limit)?;
         self.record_run(until, &ran, before);
         Ok(ran)
     }
 
-    fn advance(&mut self, until: &Until) -> Result<Ran, String> {
+    fn advance(&mut self, until: &Until, limit: usize) -> Result<Ran, String> {
         if let Until::Time { at } = until {
             if *at > MAX_TIME {
                 return Err(format!("the clock goes up to {MAX_TIME}"));
@@ -547,7 +552,7 @@ impl World {
                 }
                 return Ok(Ran { steps, reached });
             }
-            if steps >= MAX_RUN || !self.step() {
+            if steps >= limit || !self.step() {
                 return Ok(Ran {
                     steps,
                     reached: false,

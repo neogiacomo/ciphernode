@@ -199,21 +199,27 @@ impl World {
                 index + 1
             )
         };
-        // What a wait delivers counts too, against what is left of the same budget.
+        // Steps and waits draw on one budget, and neither delivers past what is left of it.
         let mut left = MAX_STEPS;
         for (index, change) in recipe.moves.iter().enumerate() {
-            if let Move::Steps { count } = change {
-                if *count > left {
-                    return Err(too_many());
+            let ran = match change {
+                Move::Steps { count } if *count > left => return Err(too_many()),
+                Move::Wait { at } => {
+                    let limit = left.min(MAX_RUN);
+                    let ran = world
+                        .run_within(&Until::Time { at: *at }, limit)
+                        .map_err(|error| failed(index, error))?;
+                    if !ran.reached && ran.steps == limit && limit < MAX_RUN {
+                        return Err(too_many());
+                    }
+                    Some(ran)
                 }
-            }
-            if matches!(change, Move::Wait { .. }) && left == 0 {
-                return Err(too_many());
-            }
-            let made = world
-                .make(change.clone())
-                .map_err(|error| failed(index, error))?;
-            if let Some(ran) = made.ran {
+                _ => {
+                    let made = world.make(change.clone());
+                    made.map_err(|error| failed(index, error))?.ran
+                }
+            };
+            if let Some(ran) = ran {
                 // A recipe records what each run delivered, so here each one gets as far.
                 if !ran.reached {
                     let error = "it stopped before it got as far as the run did".to_owned();
