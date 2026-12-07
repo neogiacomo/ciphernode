@@ -19,6 +19,12 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// whole E3 is about 8,000 steps.
 const MAX_MOVES: usize = 10_000;
 pub(super) const MAX_STEPS: usize = 1_000_000;
+/// The most a recipe's moves may take as JSON. A run's file, and its link once inflated, then stay
+/// well within what the server reads, 16 MiB, and what a page inflates, 8 MiB. Ten thousand
+/// changes of a network with a link for each of 24 operators would take about 19 MB.
+const MAX_BYTES: usize = 4 << 20;
+/// The most a step or a wait takes in a recipe's JSON, with its comma.
+const RUN_BYTES: usize = 40;
 
 /// One change to a world after its setup.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -107,19 +113,29 @@ impl World {
         }
     }
 
-    /// Whether the recipe has room for one more change.
-    pub(super) fn room(&self) -> Result<(), String> {
-        match self.moves.len() < MAX_MOVES {
-            true => Ok(()),
-            false => Err(format!(
-                "a run holds at most {MAX_MOVES} changes: save or share it, then start over"
-            )),
+    /// Whether the recipe has room for one more change, of `size` bytes, or for a run.
+    pub(super) fn room(&self, size: usize) -> Result<(), String> {
+        let full = |what: String| Err(format!("{what}: save or share it, then start over"));
+        if self.moves.len() >= MAX_MOVES {
+            return full(format!("a run holds at most {MAX_MOVES} changes"));
         }
+        if self.recorded + size.max(RUN_BYTES) > MAX_BYTES {
+            return full(format!(
+                "a run's changes take at most {} MiB",
+                MAX_BYTES >> 20
+            ));
+        }
+        Ok(())
     }
 
     /// Makes a move, and records it in the world's recipe.
     pub fn make(&mut self, change: Move) -> Result<Made, String> {
-        self.room()?;
+        // What the change takes in the recipe, with its comma. A run records itself.
+        let size = match &change {
+            Move::Steps { .. } | Move::Wait { .. } => 0,
+            _ => serde_json::to_string(&change).map_or(0, |json| json.len()) + 1,
+        };
+        self.room(size)?;
         let mut made = Made::default();
         match &change {
             // A run records what it delivered itself.
@@ -148,6 +164,7 @@ impl World {
             Move::Timing { timing } => self.set_timing(*timing)?,
             Move::Act { item, action, secs } => self.act(*item, action, *secs)?,
         }
+        self.recorded += size;
         self.moves.push(change);
         Ok(made)
     }
@@ -176,6 +193,7 @@ impl World {
         self.delivered += ran.steps;
         if let Until::Time { at } = until {
             if ran.reached && (ran.steps > 0 || *at > before) {
+                self.recorded += RUN_BYTES;
                 self.moves.push(Move::Wait { at: *at });
                 return;
             }
@@ -185,7 +203,10 @@ impl World {
         }
         match self.moves.last_mut() {
             Some(Move::Steps { count }) => *count += ran.steps,
-            _ => self.moves.push(Move::Steps { count: ran.steps }),
+            _ => {
+                self.recorded += RUN_BYTES;
+                self.moves.push(Move::Steps { count: ran.steps });
+            }
         }
     }
 

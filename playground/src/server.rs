@@ -353,6 +353,10 @@ fn command(shared: &Shared, request: &Request) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        settings::{Link, Network},
+        world::Move,
+    };
 
     fn shared() -> Shared {
         Shared {
@@ -482,6 +486,59 @@ mod tests {
             shared.world.lock().expect("the world").events().len(),
             before
         );
+    }
+
+    #[test]
+    fn the_largest_run_a_world_records_replays_through_the_server() {
+        // Two dozen operators, each with a link whose numbers print long: the largest changes.
+        let mut world = World::new(
+            Setup {
+                operators: 24,
+                ..Setup::default()
+            },
+            1,
+        );
+        let links = (1..=24)
+            .map(|operator| Link {
+                operator,
+                latency: 604_800,
+                drop: 1.0 / 3.0,
+                cut: true,
+            })
+            .collect();
+        let network = Network {
+            links,
+            ..Network::default()
+        };
+        let full = loop {
+            let change = Move::Network {
+                network: network.clone(),
+            };
+            if let Err(error) = world.make(change) {
+                break error;
+            }
+        };
+        assert!(full.contains("at most 4 MiB"), "{full}");
+        let shared = shared();
+        *shared.world.lock().expect("the world") = world;
+        let exported = route(&shared, &request("GET", "/api/recipe?run=1", &[HOST], ""));
+        assert_eq!(exported.status, 200);
+        let recipe: serde_json::Value = serde_json::from_slice(&exported.body).expect("JSON");
+        let command = serde_json::json!({ "op": "replay", "recipe": recipe });
+        let body = serde_json::json!({ "since": 0, "run": 1, "command": command }).to_string();
+        assert!(body.len() <= MAX_BODY, "a replay of {} bytes", body.len());
+        let origin = ("Origin", "http://127.0.0.1:4747");
+        let replayed = route(
+            &shared,
+            &request("POST", "/api/command", &[HOST, JSON, origin], &body),
+        );
+        assert_eq!(replayed.status, 200);
+        let world = shared.world.lock().expect("the world");
+        assert_eq!(world.recipe().moves, recipe_moves(&recipe));
+    }
+
+    fn recipe_moves(recipe: &serde_json::Value) -> Vec<Move> {
+        serde_json::from_value(recipe["moves"].clone()).expect("moves")
     }
 
     #[test]

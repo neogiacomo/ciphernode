@@ -262,6 +262,8 @@ pub struct World {
     moves: Vec<Move>,
     /// What the run delivered so far, which a replay delivers again.
     delivered: usize,
+    /// About how much the recipe's moves take as JSON, and no less.
+    recorded: usize,
 }
 
 fn key_name(key: EffectKey) -> String {
@@ -363,6 +365,7 @@ impl World {
             setting_up: true,
             moves: Vec::new(),
             delivered: 0,
+            recorded: 0,
         };
         world.register();
         while world.next_due() == Some(0) {
@@ -503,7 +506,7 @@ impl World {
     /// As `run`, delivering at most `limit` things: a replay's waits get what is left of its budget.
     pub(crate) fn run_within(&mut self, until: &Until, limit: usize) -> Result<Ran, String> {
         // A run past what a replay takes could be saved, and never opened again.
-        self.room()?;
+        self.room(0)?;
         if self.delivered >= MAX_STEPS {
             return Err(format!(
                 "a run delivers at most {MAX_STEPS} things: save or share it, then start over"
