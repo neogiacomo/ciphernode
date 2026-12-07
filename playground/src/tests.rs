@@ -1007,4 +1007,3 @@ fn a_run_at_its_delivery_limit_can_still_move_the_clock() {
     };
     assert!(error.contains("at most 1000000 things"), "{error}");
 }
-
