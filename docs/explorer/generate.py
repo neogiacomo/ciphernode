@@ -158,10 +158,14 @@ def symbol(label):
 
 def item_end(lines, first):
     """The last line of the Rust item that starts on line `first`: its closing brace, or the `;` that
-    ends it. A field or a variant ends at its comma. Strings, characters and comments are skipped."""
+    ends it. A field or a variant ends at its comma, past a named field's generic arguments, which
+    rustfmt can put on lines of their own. Strings, characters and comments are skipped."""
     head = re.sub(r"\bpub\s*\([^)]*\)", "pub", lines[first])
     is_item = ITEM_KEYWORD.search(re.split(r"[{(]", head)[0])
-    depth, opened, closing, block = 0, False, None, 0
+    # In a named field's type, < and > are generic brackets, or the -> of a function's type. In a
+    # variant's discriminant they could be shifts.
+    field = not is_item and re.match(r"\s*(?:pub\s+)?\w+\s*:(?!:)", head)
+    depth, opened, closing, block, angle = 0, False, None, 0, 0
     for end in range(first, min(len(lines), first + 800)):
         line, k, last = lines[end], 0, ""
         while k < len(line):
@@ -200,12 +204,16 @@ def item_end(lines, first):
                     opened |= char == "{"
                 elif char in "}])":
                     depth -= 1
+                elif field and char == "<":
+                    angle += 1
+                elif field and char == ">" and line[k - 1 : k] != "-":
+                    angle = max(0, angle - 1)
                 if not char.isspace():
                     last = char
                 k += 1
         if opened and depth <= 0:
             return end
-        if not opened and depth == 0 and (last == ";" or (last == "," and not is_item)):
+        if not opened and depth == 0 and angle == 0 and (last == ";" or (last == "," and not is_item)):
             return end
     return min(len(lines), first + 800) - 1
 

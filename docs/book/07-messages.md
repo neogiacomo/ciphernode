@@ -102,8 +102,9 @@ answers `Peer`, which frees the slot and delivers the message ([`E3::receive`]),
 Blobs come from the peers that carried the message, the publisher first and then the relaying peer,
 and only once the E3 admits the message (D22). If a peer cannot give a blob, the next one gets its
 turn within the same fetch ([`Fetcher::failed`]). After `FetchFailed` the slot stays with this
-message, and only a new copy of it, from the sender's re-send, starts the next try
-([`E3::fetch_failed`]). One fetch per sender and kind at a time bounds concurrent downloads.
+message, and any later copy of it starts the next try ([`E3::fetch_failed`]). That is usually the
+sender's re-send, but a late duplicate of the first copy is the same message ([`PeerMessage::id`])
+and starts one too. One fetch per sender and kind at a time bounds concurrent downloads.
 
 ### Sending again
 
@@ -162,6 +163,7 @@ Previous: [6. Selection](06-selection.md) · [Contents](README.md) · Next: [8. 
 [`PeerMessage`]: ../../crates/protocol/src/node.rs#L258
 [`Kind`]: ../../crates/protocol/src/node.rs#L273
 [`PeerMessage::is_for`]: ../../crates/protocol/src/node.rs#L309
+[`PeerMessage::id`]: ../../crates/protocol/src/node.rs#L326
 [`Classified`]: ../../crates/protocol/src/node.rs#L725
 [`Node::classify`]: ../../crates/protocol/src/node.rs#L1177
 [`Node::release_held`]: ../../crates/protocol/src/node.rs#L1220

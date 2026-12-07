@@ -62,8 +62,9 @@ the roster can form well before either, as in [Appendix E](appendix-e-one-e3.md)
 
 The node keeps the first signed key of every other member and has a job check each one. Key
 collection closes as soon as every non-expelled member's key is valid
-([`Dkg::close_keys_if_all_in`]). At the key cutoff it closes anyway if at least H keys are valid,
-this node's own among them; with fewer, the DKG fails here ([`Dkg::close_keys_at_cutoff`]).
+([`Dkg::close_keys_if_all_in`]). At the key cutoff it closes anyway if at least H non-expelled
+members' keys are valid, this node's own among them; with fewer, the DKG fails here
+([`Dkg::close_keys_at_cutoff`]).
 
 #### 2. Shares
 
@@ -160,8 +161,8 @@ that every node will read, so every rule may use it ([`Dkg::expel`]): the DKG st
 member, and no roster may hold it. **Convicted** is this node's own count of H votes against a
 member (chapter 10), which nodes reach at different times. It only moves work away from the member
 ([`Dkg::convict`], D31): the member aggregates no more, and this node proposes no roster with it
-(D48). A roster this node receives is still judged by the Ready-report checks alone, so nodes that
-counted different votes can accept the same roster.
+(D48). This node's convictions do not disqualify a roster it receives, so nodes that counted
+different votes can accept the same roster.
 
 ## Read the code
 

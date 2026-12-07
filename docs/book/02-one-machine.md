@@ -91,7 +91,8 @@ Dependencies point to what changes less:
 
 The adapters never depend on each other or on the engine. Each protocol capability is one module of
 `e3-protocol`: [`selection.rs`], [`dkg/`], [`decryption/`], [`accusation/`], and [`e3.rs`] for
-deadlines and failures. The work it asks for is in the matching module of `e3-jobs`.
+deadlines and failures. The work that the DKG, decryption and accusations ask for is in the matching
+module of `e3-jobs`.
 
 ## How the code reads
 

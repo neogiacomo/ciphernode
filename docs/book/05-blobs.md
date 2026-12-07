@@ -58,21 +58,22 @@ Every method takes the E3 the bytes belong to, and each E3 has its own folder:
 Two E3s with the same bytes keep two copies. That costs disk and buys a simple rule: when the node
 no longer needs an E3's work, its folder can go on its own (D22).
 
-[`BlobStore::close`] does that in three steps: it waits for the writes under way, deletes the
-folder, and refuses every later write for that E3 for as long as the process runs ([`Closing`]). The
-refusal matters because a job or a fetch can finish after its E3 ended, and its bytes must not come
-back. The runtime closes an E3 right after the step in which its work ended ([`Node::working`] no
-longer lists it), and at a start it deletes what is left of E3s the machine no longer works on
-([`sweep`]). Deleting the folder also removes the node's stored key share, a sealed blob of that E3.
-A deletion that fails is only logged, as a warning, and the node goes on: until a later start's
-sweep deletes the folder, the sealed share stays on disk.
+[`BlobStore::close`] does that in three steps: it refuses every later write for that E3 for as long
+as the process runs, waits for the writes under way, and deletes the folder ([`Closing`]). A write
+that comes during the wait is refused, so none lands after the deletion. The refusal matters because
+a job or a fetch can finish after its E3 ended, and its bytes must not come back. The runtime closes
+an E3 right after the step in which its work ended ([`Node::working`] no longer lists it), and at a
+start it deletes what is left of E3s the machine no longer works on ([`sweep`]). Deleting the folder
+also removes the node's stored key share, a sealed blob of that E3. A deletion that fails is only
+logged, as a warning, and the node goes on: until a later start's sweep deletes the folder, the
+sealed share stays on disk.
 
 ## Read the code
 
 1. [`BlobRef`] and [`SealedRef`]: two types with the same fields, and the comment that says why.
 2. [`BlobStore`]: the comments on `serve` and `close`.
 3. [`FileBlobs::write`] and [`FileBlobs::read_named`].
-4. [`Closing`]: how a close waits for writers and then refuses them.
+4. [`Closing`]: how a close refuses new writes, then waits for those under way.
 
 ## See it run
 
