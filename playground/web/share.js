@@ -1,9 +1,10 @@
 "use strict";
 
-// Sharing a run. The server keeps each run as a recipe: the setup it started from, then every
-// change since, in order, steps included. The world is deterministic, so the same recipe rebuilds
-// the same world, at the same moment. A link carries the recipe, with the E3 and the row on
-// screen, packed into its address: http://127.0.0.1:4747/#run=1.…
+// Saving and sharing a run. The server keeps each run as a recipe: the setup it started from, then
+// every change since, in order, steps included. The world is deterministic, so the same recipe
+// rebuilds the same world, at the same moment. A link carries the recipe, with the E3 and the row
+// on screen, packed into its address: http://127.0.0.1:4747/#run=1.… A saved run is such a link,
+// kept under a name in this browser's storage until it is deleted.
 
 /// Where a colleague's playground runs unless they chose a port.
 const SHARE_ORIGIN = "http://127.0.0.1:4747";
@@ -11,8 +12,11 @@ const RUN_LINK = "#run=";
 const RUN_FORMAT = "1";
 /// Longer links than this may not survive every chat: a file is safer.
 const LONG_LINK = 8000;
+/// Where this browser keeps the saved runs. Storage belongs to the page's address, so a
+/// playground on another port keeps a list of its own.
+const SAVED_KEY = "playground-saved-runs";
 
-const sharing = { link: null, shared: null };
+const sharing = { link: null, shared: null, summary: "", disarm: null };
 
 /// JSON, deflated, in base64url: what follows `#run=1.` in a link.
 async function pack(value) {
@@ -59,29 +63,52 @@ function describe(recipe) {
   return `${operators} operators, a ${size} committee and seed ${seed}, then ${changes} change${changes === 1 ? "" : "s"} and ${fmt(steps)} deliveries`;
 }
 
+/// This run as it is now, from the server: its recipe and what is on screen, as a link.
+async function capture() {
+  const response = await fetch("/api/recipe");
+  if (!response.ok) throw new Error(`the playground answered ${response.status}`);
+  const recipe = await response.json();
+  sharing.shared = { recipe, view: { focus: view.focus, selected: view.selected } };
+  sharing.link = `${SHARE_ORIGIN}/${RUN_LINK}${RUN_FORMAT}.${await pack(sharing.shared)}`;
+  sharing.summary = `${describe(recipe)}, up to ${fmt(store.now)} s`;
+  const selected = store.byId.get(view.selected);
+  const where = selected
+    ? ` It opens on the row you selected: ${operatorName(selected.lane)} at ${fmt(selected.at)} s.`
+    : "";
+  $("share-summary").textContent = `This run: ${sharing.summary}.${where}`;
+  $("share-link").value = sharing.link;
+  $("share-long").hidden = sharing.link.length <= LONG_LINK;
+  $("share-copy").textContent = "Copy link";
+}
+
+/// A name for a run nobody named: the focused E3, the phase it is in, and the time.
+function defaultName() {
+  const request = focusRequest();
+  const at = `${fmt(store.now)} s`;
+  return request ? `E3 ${request.e3} · ${phaseOf(request).label} · ${at}` : `A world at ${at}`;
+}
+
 async function openShare() {
   closeMenus();
   closePopover();
   closeSettings();
   help(false);
-  const response = await fetch("/api/recipe");
-  const recipe = await response.json();
-  sharing.shared = { recipe, view: { focus: view.focus, selected: view.selected } };
-  sharing.link = `${SHARE_ORIGIN}/${RUN_LINK}${RUN_FORMAT}.${await pack(sharing.shared)}`;
-  const selected = store.byId.get(view.selected);
-  const where = selected
-    ? ` It opens on the row you selected: ${operatorName(selected.lane)} at ${fmt(selected.at)} s.`
-    : "";
-  $("share-summary").textContent = `This run: ${describe(recipe)}, up to ${fmt(store.now)} s.${where}`;
-  $("share-link").value = sharing.link;
-  $("share-long").hidden = sharing.link.length <= LONG_LINK;
-  $("share-copy").textContent = "Copy link";
+  try {
+    await capture();
+  } catch (error) {
+    toast(`The playground did not give its run: ${error.message}.`, true);
+    return;
+  }
+  $("save-name").value = "";
+  $("save-name").placeholder = defaultName();
   $("share-paste").value = "";
+  renderSaved();
   $("share").hidden = false;
-  $("share-link").select();
+  $("save-name").focus();
 }
 
 function closeShare() {
+  disarmClear();
   $("share").hidden = true;
 }
 
@@ -104,8 +131,125 @@ function downloadRun() {
   setTimeout(() => URL.revokeObjectURL(anchor.href), 1000);
 }
 
-/// Rebuilds a shared run here, and shows what its sender had on screen.
-async function loadShared(shared) {
+// ---- Runs saved in this browser ----------------------------------------------------------------
+
+/// The saved runs, newest first. Each is `{ id, name, saved, summary, link }`: its link holds the
+/// whole run, so a saved run needs nothing else to open.
+function savedRuns() {
+  try {
+    const runs = JSON.parse(localStorage.getItem(SAVED_KEY) ?? "[]");
+    return Array.isArray(runs) ? runs.filter((run) => run?.id && typeof run.link === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/// Stores the list, or says why it could not: storage is small, and a browser can refuse it.
+function keepRuns(runs) {
+  try {
+    if (runs.length) localStorage.setItem(SAVED_KEY, JSON.stringify(runs));
+    else localStorage.removeItem(SAVED_KEY);
+    return true;
+  } catch {
+    toast("This browser has no room for it: delete some saved runs, or download this one.", true);
+    return false;
+  }
+}
+
+async function saveRun() {
+  // The run as it is now: it may have moved on since the dialog opened.
+  try {
+    await capture();
+  } catch (error) {
+    toast(`The playground did not give its run: ${error.message}.`, true);
+    return;
+  }
+  const name = $("save-name").value.trim() || defaultName();
+  const run = {
+    id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    name,
+    saved: Date.now(),
+    summary: sharing.summary,
+    link: sharing.link,
+  };
+  if (!keepRuns([run, ...savedRuns()])) return;
+  $("save-name").value = "";
+  $("save-name").placeholder = defaultName();
+  renderSaved();
+  toast(`Saved “${name}” in this browser.`);
+}
+
+async function openSaved(run) {
+  try {
+    await loadShared(await readShared(run.link), `“${run.name}”`);
+  } catch (error) {
+    toast(`“${run.name}” did not open: ${error.message}.`, true);
+  }
+}
+
+function deleteSaved(run) {
+  if (!keepRuns(savedRuns().filter((kept) => kept.id !== run.id))) return;
+  renderSaved();
+  toast(`Deleted “${run.name}”.`);
+}
+
+/// Delete all takes two clicks: the first arms it for a few seconds.
+function clearSaved() {
+  const button = $("saved-clear");
+  const count = savedRuns().length;
+  if (!button.classList.contains("armed")) {
+    button.classList.add("armed");
+    button.textContent = `Sure? Delete all ${count}`;
+    sharing.disarm = setTimeout(disarmClear, 4000);
+    return;
+  }
+  disarmClear();
+  if (!keepRuns([])) return;
+  renderSaved();
+  toast(`Deleted ${count === 1 ? "the saved run" : `all ${count} saved runs`}.`);
+}
+
+function disarmClear() {
+  clearTimeout(sharing.disarm);
+  const button = $("saved-clear");
+  button.classList.remove("armed");
+  button.textContent = "Delete all";
+}
+
+function renderSaved() {
+  disarmClear();
+  const runs = savedRuns();
+  $("saved-count").textContent = runs.length
+    ? `${runs.length} saved in this browser`
+    : "Nothing saved in this browser yet.";
+  $("saved-clear").hidden = !runs.length;
+  const when = (ms) =>
+    new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  $("saved-list").replaceChildren(
+    ...runs.map((run) => {
+      const open = el("button", "btn", "Open");
+      open.type = "button";
+      open.title = "Rebuild this run here, in place of the world you have";
+      open.addEventListener("click", () => openSaved(run));
+      const remove = el("button", "btn", "Delete");
+      remove.type = "button";
+      remove.title = "Delete it from this browser";
+      remove.addEventListener("click", () => deleteSaved(run));
+      const actions = el("span", "saved-actions");
+      actions.append(open, remove);
+      const row = el("div", "saved-run");
+      const meta = [run.summary, `saved ${when(run.saved)}`].filter(Boolean).join(" · ");
+      row.append(el("b", "saved-name", run.name), actions, el("span", "saved-meta", meta));
+      row.title = run.name;
+      return row;
+    }),
+  );
+}
+
+// ---- Opening a run -------------------------------------------------------------------------------
+
+/// Rebuilds a run here, saved or shared, and shows what was on screen when it was kept.
+async function loadShared(shared, what = "A shared run") {
   const recipe = shared?.recipe ?? shared;
   if (!recipe?.setup || !Array.isArray(recipe.moves)) {
     toast("That is not a playground run.", true);
@@ -131,7 +275,7 @@ async function loadShared(shared) {
   if (selected !== undefined && selected !== null && store.byId.has(selected)) {
     select(selected, { scroll: true });
   }
-  toast(reply.note ?? `A shared run: ${describe(recipe)}, up to ${fmt(store.now)} s.`, Boolean(reply.note));
+  toast(reply.note ?? `${what}: ${describe(recipe)}, up to ${fmt(store.now)} s.`, Boolean(reply.note));
 }
 
 async function openPasted() {
@@ -177,6 +321,11 @@ function setUpShare() {
   $("share").addEventListener("click", (event) => {
     if (event.target === $("share")) closeShare();
   });
+  $("save-run").addEventListener("click", saveRun);
+  $("save-name").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") saveRun();
+  });
+  $("saved-clear").addEventListener("click", clearSaved);
   $("share-copy").addEventListener("click", copyLink);
   $("share-download").addEventListener("click", downloadRun);
   $("share-open").addEventListener("click", openPasted);
@@ -186,6 +335,10 @@ function setUpShare() {
   $("share-file").addEventListener("change", openFile);
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !$("share").hidden) closeShare();
+  });
+  // Another tab of this playground saved or deleted a run.
+  window.addEventListener("storage", (event) => {
+    if (event.key === SAVED_KEY && !$("share").hidden) renderSaved();
   });
   window.addEventListener("hashchange", openSharedLink);
   openSharedLink();

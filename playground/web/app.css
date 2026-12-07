@@ -2098,3 +2098,52 @@ body.busy #next {
 .share-file {
   cursor: pointer;
 }
+.saved-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 26px;
+}
+.saved-list {
+  display: grid;
+  gap: 6px;
+  max-height: 236px;
+  overflow: auto;
+}
+.saved-list:empty {
+  display: none;
+}
+.saved-run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+}
+.saved-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.saved-actions {
+  display: flex;
+  gap: 6px;
+}
+.share-inner .saved-actions .btn,
+.share-inner .saved-head .btn {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.saved-meta {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+/* Delete all, armed: the next click deletes every saved run. */
+.btn.armed {
+  color: var(--paper);
+  border-color: var(--fault);
+  background: var(--fault);
+}

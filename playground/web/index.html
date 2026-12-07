@@ -32,9 +32,9 @@
           id="share-button"
           class="btn"
           type="button"
-          title="A link that rebuilds this run in a colleague's playground"
+          title="Keep this run in this browser, or make a link that rebuilds it in a colleague's playground"
         >
-          Share<span class="label-long"> this run</span>
+          <span class="label-long">Save or share</span><span class="label-short">Save</span>
         </button>
         <button id="tour-button" class="btn" type="button">
           <span class="label-long">Take the tour</span><span class="label-short">Tour</span>
@@ -229,8 +229,9 @@
           control, in three groups: Deliver (Step, Play and its speed, Run to), View (the focused
           E3, its phase, and Follow) and World (Scenarios, Settings, Start over). With Follow on,
           the board scrolls to each delivery and its node's card flashes. A greyed-out key can do
-          nothing now: hover it to see why. Share this run, at the top, makes a link that rebuilds
-          the run, at this moment, in a colleague's playground.
+          nothing now: hover it to see why. Save or share, at the top, keeps the run in this
+          browser, to open again later, or makes a link that rebuilds it, at this moment, in a
+          colleague's playground.
         </p>
         <p>
           An E3 goes through four phases on chain: Requested, until its committee is chosen; DKG,
@@ -260,24 +261,40 @@
 
     <div id="share" class="help" hidden>
       <div class="help-inner share-inner" role="dialog" aria-labelledby="share-title">
-        <h2 id="share-title">Share this run</h2>
+        <h2 id="share-title">Save or share this run</h2>
         <p>
-          A link that rebuilds this run in a colleague's playground: the same settings, every
-          change you made, in order, and the same moment. The world is deterministic, so they see
-          exactly what you see.
+          A run is kept as its recipe: the world's settings, every change you made, in order, and
+          the moment you are at. The world is deterministic, so the recipe rebuilds exactly this
+          run, here later or in a colleague's playground.
         </p>
         <p id="share-summary" class="muted"></p>
+        <h3 class="eyebrow">Save it in this browser</h3>
+        <div class="share-row">
+          <input id="save-name" type="text" maxlength="80" aria-label="A name for this run" />
+          <button id="save-run" class="btn btn-primary" type="button">Save</button>
+        </div>
+        <div class="saved-head">
+          <span id="saved-count" class="muted"></span>
+          <button id="saved-clear" class="btn" type="button">Delete all</button>
+        </div>
+        <div id="saved-list" class="saved-list"></div>
+        <p class="muted">
+          Saved runs stay until you delete them. They live in this browser, for this address: a
+          playground on another port keeps a list of its own.
+        </p>
+        <h3 class="eyebrow">Share it</h3>
         <div class="share-row">
           <input id="share-link" type="text" readonly aria-label="The link to this run" />
-          <button id="share-copy" class="btn btn-primary" type="button">Copy link</button>
+          <button id="share-copy" class="btn" type="button">Copy link</button>
         </div>
         <p id="share-long" class="muted" hidden>
           A long link may not survive every chat: send the file instead.
         </p>
         <p class="muted">
-          They open it with their playground running (<code>cargo run -p e3-playground</code>) on
-          its usual port, 4747. On another port, they paste the link below in their own Share.
-          Or send the run as a file:
+          The link holds the whole run: it opens even once the run is gone from here. They open it
+          with their playground running (<code>cargo run -p e3-playground</code>) on its usual
+          port, 4747. On another port, they paste it below, in their own Save or share. Or send
+          the run as a file:
           <button id="share-download" class="link" type="button">download it</button>.
         </p>
         <h3 class="eyebrow">Open a run someone shared</h3>
@@ -294,7 +311,7 @@
             <input id="share-file" type="file" accept=".json,application/json" hidden />
           </label>
         </div>
-        <p class="muted">It replaces the world you have here.</p>
+        <p class="muted">Opening a run, saved or shared, replaces the world you have here.</p>
         <div class="help-actions">
           <button id="share-close" class="btn" type="button">Close</button>
         </div>

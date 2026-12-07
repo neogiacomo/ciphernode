@@ -109,19 +109,30 @@ for 300 s once the key is published, and has an hour to publish the ciphertext. 
 has an hour to publish the plaintext. Every proof, check, fetch, gossip message and call takes a
 second. **Settings** changes all of these.
 
-## Sharing a run
+## Saving and sharing a run
 
-**Share this run**, at the top of the page, makes a link that rebuilds the run in a colleague's
-playground: the same settings, every change you made, in order, and the same moment, with the E3
-and the row you had selected. The world is deterministic, so a run travels as its recipe: the
-setup it started from, then each move since, such as how many things were delivered, a crash, a
-network change, or a delay on one item in flight. The server keeps it as you go, at `/api/recipe`.
+**Save or share**, at the top of the page, keeps a run or hands it on. A run travels as its recipe:
+the setup it started from, then each move since, such as how many things were delivered, a crash, a
+network change, or a delay on one item in flight. The world is deterministic, so the recipe rebuilds
+the same world at the same moment, with the E3 and the row you had selected. The server keeps it as
+you go, at `/api/recipe`.
 
-The link, `http://127.0.0.1:4747/#run=1.…`, carries the recipe compressed in its address. It opens
-in a playground running on the usual port; on another port, paste it in that playground's Share.
-A long run can go as a file instead, which Share also opens. Opening a run replaces the world you
-have. A run recorded by another version of the playground opens with a warning, since it may not
-replay to the same world.
+A run carries everything that belongs to the world: its operators and seed, the terms of each E3
+requested, the network and timing settings and every change to them, and every fault and action. It
+does not carry what this browser keeps for you: the terms of new E3s, the world to start, the view
+(what the lanes show, the speed, Follow), and the theme.
+
+**Save** keeps the run under a name in this browser's storage until you delete it, one at a time or
+all at once. Storage belongs to the page's address, so a playground on another port, or in another
+browser, keeps a list of its own.
+
+**Copy link** makes a link that rebuilds the run in a colleague's playground. The link,
+`http://127.0.0.1:4747/#run=1.…`, carries the recipe compressed in its address, so it needs nothing
+from your playground: it still opens once you have replaced or deleted the run there. It opens in a
+playground running on the usual port; on another port, paste it in that playground's Save or share.
+A long run can go as a file instead, which the dialog also opens. Opening a run, saved or shared,
+replaces the world you have. A run recorded by another version of the playground opens with a
+warning, since it may not replay to the same world.
 
 ## How it differs from `e3-sim`
 
