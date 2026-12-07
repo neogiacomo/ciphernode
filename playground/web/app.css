@@ -1242,20 +1242,11 @@ input[type="number"] {
     row-gap: 8px;
     padding-block: 8px;
   }
+  /* The tools take a line of their own, and wrap within it. */
   .masthead-tools {
-    flex-wrap: wrap;
-    margin-left: 0;
-  }
-  .cluster {
     flex: 1 1 100%;
-    padding: 0;
-    border-left: 0;
-  }
-  .cluster-end {
-    margin-left: 0;
-  }
-  .cluster-row {
     flex-wrap: wrap;
+    margin-left: 0;
   }
 }
 @media (max-width: 1080px) {
@@ -1864,6 +1855,21 @@ body.busy #next {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+/* On a narrow screen each group takes a line of its own, and its keys wrap. These come after the
+   console's own rules, which they change. */
+@media (max-width: 640px) {
+  .cluster {
+    flex: 1 1 100%;
+    padding: 0;
+    border-left: 0;
+  }
+  .cluster-end {
+    margin-left: 0;
+  }
+  .cluster-row {
+    flex-wrap: wrap;
+  }
 }
 /* A key of the console: raised on a hard shadow, pressed when it is on. */
 .key {

@@ -4,7 +4,8 @@ world runs in each visitor's browser.
 
     python3 docs/site.py [--out DIR]
 
-The site goes to target/site unless --out names another directory. Serve it with any static
+The site goes to target/site unless --out names another directory, which must be new, empty, or
+an earlier build: the build deletes it first. Serve it with any static
 server, as `python3 -m http.server -d target/site`. Building the playground's world takes
 wasm-pack and the wasm32-unknown-unknown target.
 
@@ -51,6 +52,27 @@ def copy(source, target, patterns):
                 shutil.copy2(path, destination)
 
 
+def clear(out):
+    """Removes an earlier build at `out`. Anything else there stops the build: a wrong --out, such
+    as the checkout or a directory in it, must not be deleted with it."""
+    if not out.exists():
+        return
+    if not out.is_dir():
+        raise SystemExit(f"{out} is a file: name a directory for the site")
+    if out == ROOT or out in ROOT.parents or not (built(out) or not any(out.iterdir())):
+        raise SystemExit(
+            f"{out} holds something other than an earlier build of the site, and the build would "
+            "delete it: name a new directory, an empty one, or one it built"
+        )
+    shutil.rmtree(out)
+
+
+def built(out):
+    """Whether a directory holds a build of the site, by the page the site opens on."""
+    home = out / "index.html"
+    return home.is_file() and 'url=explorer/"' in home.read_text(encoding="utf-8", errors="replace")
+
+
 def mark(page, old, new):
     """Changes one attribute of a page, which must have it exactly once."""
     text = page.read_text(encoding="utf-8")
@@ -65,8 +87,10 @@ def main():
     )
     parser.add_argument("--out", type=Path, default=ROOT / "target/site", help="where the site goes")
     out = parser.parse_args().out.resolve()
-    if out.exists():
-        shutil.rmtree(out)
+    clear(out)
+    # The site's own page first, which marks the directory as a build, finished or not.
+    out.mkdir(parents=True)
+    (out / "index.html").write_text(HOME, encoding="utf-8")
 
     # The explorer, whose playground links go to the playground beside it.
     explorer = out / "explorer"
@@ -88,8 +112,6 @@ def main():
         check=True,
     )
     (playground / "pkg/.gitignore").unlink(missing_ok=True)
-
-    (out / "index.html").write_text(HOME, encoding="utf-8")
     print(f"The site is in {out}")
 
 

@@ -10,17 +10,19 @@
 //!
 //! Only this machine can connect. A web page elsewhere could still make the browser send requests
 //! here, so the server answers only requests addressed to its own host and port, and takes
-//! commands only as JSON from its own origin.
+//! commands only as JSON, and from a browser only from its own page's origin. A request without
+//! an `Origin` header comes from a program on this machine, not a page.
 
 use crate::{
     api::{self, Answer},
+    settings::Setup,
     world::World,
 };
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 
@@ -150,6 +152,18 @@ fn handle(shared: &Shared, stream: TcpStream) -> io::Result<()> {
     write(&mut writer, response)
 }
 
+/// The world, for one request. A panic while another request held it leaves it poisoned, and
+/// perhaps half changed: it starts again, as a new run, rather than fail every request after.
+fn world(shared: &Shared) -> MutexGuard<'_, World> {
+    shared.world.lock().unwrap_or_else(|poisoned| {
+        let mut world = poisoned.into_inner();
+        let run = world.run_id() + 1;
+        *world = World::new(Setup::default(), run);
+        shared.world.clear_poison();
+        world
+    })
+}
+
 /// A request, or the answer to one the server will not read.
 fn read(stream: TcpStream) -> io::Result<Option<Result<Request, Response>>> {
     let mut reader = BufReader::new(stream.take(MAX_HEAD + MAX_BODY as u64));
@@ -253,7 +267,7 @@ fn route(shared: &Shared, request: &Request) -> Response {
         ("GET", "/fonts/opencode-wordmark.woff2") => Response::page("font/woff2", WORDMARK),
         ("GET", "/favicon.svg") => Response::new(200, SVG, ICON),
         ("GET", "/api/state" | "/api/recipe" | "/api/inspect") => {
-            let mut world = shared.world.lock().expect("the world lock");
+            let mut world = world(shared);
             api::answer(&mut world, "GET", &request.path, &request.query, &[]).into()
         }
         ("POST", "/api/command") => command(shared, request),
@@ -332,14 +346,13 @@ fn command(shared: &Shared, request: &Request) -> Response {
     if !json {
         return Response::error(415, "commands are JSON");
     }
-    let mut world = shared.world.lock().expect("the world lock");
+    let mut world = world(shared);
     api::answer(&mut world, "POST", "/api/command", "", &request.body).into()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::Setup;
 
     fn shared() -> Shared {
         Shared {
@@ -428,7 +441,9 @@ mod tests {
         };
         post(STEP);
         post(r#"{"since":0,"run":1,"command":{"op":"crash","operator":4}}"#);
-        let response = route(&shared, &request("GET", "/api/recipe", &[HOST], ""));
+        let other = route(&shared, &request("GET", "/api/recipe?run=2", &[HOST], ""));
+        assert_eq!(other.status, 409, "a page that shows another run");
+        let response = route(&shared, &request("GET", "/api/recipe?run=1", &[HOST], ""));
         assert_eq!(response.status, 200);
         let recipe: serde_json::Value = serde_json::from_slice(&response.body).expect("JSON");
         let moves = serde_json::json!([
@@ -467,6 +482,24 @@ mod tests {
             shared.world.lock().expect("the world").events().len(),
             before
         );
+    }
+
+    #[test]
+    fn a_world_that_panicked_starts_again() {
+        let shared = shared();
+        std::thread::scope(|scope| {
+            let held = scope.spawn(|| {
+                let _world = shared.world.lock();
+                panic!("a request panics while it holds the world");
+            });
+            assert!(held.join().is_err());
+        });
+        assert!(shared.world.is_poisoned());
+        let response = route(&shared, &request("GET", "/api/state?run=1", &[HOST], ""));
+        assert_eq!(response.status, 200);
+        let state: serde_json::Value = serde_json::from_slice(&response.body).expect("JSON");
+        assert_eq!(state["run"], 2);
+        assert!(!shared.world.is_poisoned());
     }
 
     #[test]

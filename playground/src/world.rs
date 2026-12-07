@@ -16,8 +16,9 @@
 mod recipe;
 mod report;
 
+use recipe::MAX_STEPS;
 pub use recipe::{Move, Recipe, VERSION};
-pub use report::{Body, Event};
+pub use report::{Body, Event, TxView};
 
 use crate::{
     contracts::{Contracts, RELEASE_DELAY},
@@ -38,7 +39,7 @@ use e3_protocol::{
 use e3_sim::{Jobs, MockJobs};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
-use report::{EffectView, FactView, RestartView, StepView, TxView};
+use report::{EffectView, FactView, RestartView, StepView};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -173,6 +174,9 @@ pub struct Operator {
     /// The node as it stopped, to compare with what a start rebuilds.
     stopped_as: Option<Node>,
     tick: Option<Slot>,
+    /// The deadline the timer serves: a timer delayed by hand keeps its time while the node keeps
+    /// that deadline.
+    tick_for: Option<UnixSecs>,
     /// The due time of the last chain read sent, so the node reads the log in order.
     reads_until: UnixSecs,
     /// Every input the engine journaled, with its time, from the first.
@@ -256,6 +260,8 @@ pub struct World {
     setting_up: bool,
     /// Every move since the setup, in order: the world's recipe.
     moves: Vec<Move>,
+    /// What the run delivered so far, which a replay delivers again.
+    delivered: usize,
 }
 
 fn key_name(key: EffectKey) -> String {
@@ -326,6 +332,7 @@ impl World {
                     recovering: None,
                     stopped_as: None,
                     tick: None,
+                    tick_for: None,
                     reads_until: 0,
                     journal: Vec::new(),
                     held_e3s: BTreeSet::new(),
@@ -355,6 +362,7 @@ impl World {
             lost: Vec::new(),
             setting_up: true,
             moves: Vec::new(),
+            delivered: 0,
         };
         world.register();
         while world.next_due() == Some(0) {
@@ -494,6 +502,14 @@ impl World {
 
     /// As `run`, delivering at most `limit` things: a replay's waits get what is left of its budget.
     pub(crate) fn run_within(&mut self, until: &Until, limit: usize) -> Result<Ran, String> {
+        // A run past what a replay takes could be saved, and never opened again.
+        self.room()?;
+        if self.delivered >= MAX_STEPS {
+            return Err(format!(
+                "a run delivers at most {MAX_STEPS} things: save or share it, then start over"
+            ));
+        }
+        let limit = limit.min(MAX_STEPS - self.delivered);
         let before = self.now;
         let ran = self.advance(until, limit)?;
         self.record_run(until, &ran, before);
@@ -528,7 +544,12 @@ impl World {
                     let request = self.contracts.requests.get(&id);
                     let over =
                         request.is_some_and(|r| matches!(r.stage, Stage::Complete | Stage::Failed));
-                    over && self.holders(&id).is_empty()
+                    // A node that has yet to read the E3 from the chain holds it once it does.
+                    let unread = self.queue.values().any(|item| {
+                        matches!(&item.what, What::Input { input, flight: Flight::Chain, .. }
+                            if input_e3(input) == Some(id))
+                    });
+                    over && !unread && self.holders(&id).is_empty()
                 }
                 Until::Time { at } => self.next_due().is_none_or(|due| due > *at),
                 Until::Fact { e3 } => self.events[start..].iter().any(|event| {
@@ -946,6 +967,37 @@ impl World {
             }
             return;
         }
+        // Gossip crosses the network's split as it stands when the message lands.
+        if let (Flight::Gossip, Input::Announced(message)) = (flight, &input) {
+            let from = self
+                .operators
+                .iter()
+                .position(|op| op.address == message.sender);
+            if let Some(from) = from.filter(|from| !self.linked(*from, to)) {
+                let id = self.next_event();
+                let lane = self.operators[to].number;
+                let reason = format!(
+                    "the network's split was between op {} and op {lane}",
+                    self.operators[from].number
+                );
+                self.push(Event {
+                    id,
+                    at: self.now,
+                    lane,
+                    e3: Some(e3_number(&message.e3)),
+                    cause: item.cause,
+                    item: Some(item.id),
+                    sent: Some(item.sent),
+                    setup: false,
+                    summary: String::new(),
+                    body: Body::Lost {
+                        input: view::input(&input, &self.names),
+                        reason,
+                    },
+                });
+                return;
+            }
+        }
         // A peer that is down, or across the network's split, serves no blobs.
         let unreachable = |message: &e3_protocol::node::PeerMessage| {
             self.operators
@@ -1354,16 +1406,21 @@ impl World {
 
     /// The node's timer, set to the machine's next deadline.
     fn schedule_tick(&mut self, to: usize, ticked: bool) {
-        if let Some(slot) = self.operators[to].tick.take() {
-            self.queue.remove(&slot);
-        }
-        let Some(at) = self.operators[to].node().and_then(Machine::next_deadline) else {
+        let next = self.operators[to].node().and_then(Machine::next_deadline);
+        let old = self.operators[to].tick.take();
+        let queued = old.filter(|slot| self.queue.remove(slot).is_some());
+        let same = !ticked && next.is_some() && self.operators[to].tick_for == next;
+        self.operators[to].tick_for = next;
+        let Some(deadline) = next else {
             return;
         };
-        // A deadline the tick just passed comes back a second later, not at once.
-        let at = match ticked && at <= self.now {
-            true => self.now + 1,
-            false => at,
+        let at = match (same, queued) {
+            // A timer for a deadline the node still has keeps its time, where a delay may have
+            // put it. It goes back in line as a new item, as one the node set again would.
+            (true, Some(slot)) => slot.0,
+            // A deadline the tick just passed comes back a second later, not at once.
+            _ if ticked && deadline <= self.now => self.now + 1,
+            _ => deadline,
         };
         let slot = self.send_at(at, NORMAL, None, What::Tick { to });
         self.operators[to].tick = Some(slot);
@@ -1395,6 +1452,7 @@ impl World {
         });
         let operator = &mut self.operators[to];
         operator.tick = None;
+        operator.tick_for = None;
         for (key, submission) in std::mem::take(&mut operator.held) {
             let (name, _, _) = view::transaction(&submission.transaction, names);
             abandoned.push(format!("held call {name} ({})", key_name(key)));
@@ -1436,6 +1494,9 @@ impl World {
             .map(|p| self.outbox_entry(operator, p.key, &p.effect))
             .collect();
         let catch_up = self.catch_up(to, Some(id));
+        // The reader has caught up once it has read to the head it sees, as in `runtime::run`:
+        // after the logs it reads at once, queued before this. A lagging reader sees the chain
+        // `lag` seconds late, so the logs after that head come later, as reads like any other.
         self.send(self.now, NORMAL, Some(id), What::CaughtUp { to });
         self.schedule_tick(to, false);
         self.push(Event {

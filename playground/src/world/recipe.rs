@@ -15,9 +15,10 @@ use serde::{Deserialize, Serialize};
 
 /// The playground that records a recipe. Another version may replay it to a different world.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// The most a recipe may ask of a replay. A Small committee's whole E3 is about 8,000 steps.
+/// The most a recipe may ask of a replay, and so the most a run may record. A Small committee's
+/// whole E3 is about 8,000 steps.
 const MAX_MOVES: usize = 10_000;
-const MAX_STEPS: usize = 1_000_000;
+pub(super) const MAX_STEPS: usize = 1_000_000;
 
 /// One change to a world after its setup.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -106,8 +107,19 @@ impl World {
         }
     }
 
+    /// Whether the recipe has room for one more change.
+    pub(super) fn room(&self) -> Result<(), String> {
+        match self.moves.len() < MAX_MOVES {
+            true => Ok(()),
+            false => Err(format!(
+                "a run holds at most {MAX_MOVES} changes: save or share it, then start over"
+            )),
+        }
+    }
+
     /// Makes a move, and records it in the world's recipe.
     pub fn make(&mut self, change: Move) -> Result<Made, String> {
+        self.room()?;
         let mut made = Made::default();
         match &change {
             // A run records what it delivered itself.
@@ -161,6 +173,7 @@ impl World {
     /// Records what a run did: steps join the steps before them, and a run to a time that the
     /// clock reached is a wait, which a replay repeats the same way.
     pub(super) fn record_run(&mut self, until: &Until, ran: &Ran, before: UnixSecs) {
+        self.delivered += ran.steps;
         if let Until::Time { at } = until {
             if ran.reached && (ran.steps > 0 || *at > before) {
                 self.moves.push(Move::Wait { at: *at });

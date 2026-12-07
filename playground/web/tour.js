@@ -187,9 +187,9 @@ const E3_TOUR = [
   },
   {
     before: async () => {
-      await reset(PLAIN);
-      if (!tourActive()) return;
-      await until({ kind: "stage", e3: 1, stage: "Requested" });
+      const fresh = await reset(PLAIN);
+      if (!fresh?.ok || !tourActive()) return fresh;
+      return until({ kind: "stage", e3: 1, stage: "Requested" });
     },
     target: () => focusRow(isCall("RequestE3")),
     title: "A request",
@@ -335,9 +335,16 @@ async function showTourStep() {
     $("tour-text").replaceChildren(p("Getting there…", "waiting"));
     place(null);
     const failed = failures;
-    await step.before();
+    const reply = await step.before();
     if (!tourActive() || tour.steps[tour.index] !== step) return;
     if (failures !== failed) return stuckTourStep();
+    // A run the world took can still stop short, as one whose nodes are all down does: the step
+    // would tell what did not happen.
+    if (reply?.ran?.reached === false) {
+      return stuckTourStep(
+        `The world stopped after ${fmt(reply.ran.steps)} deliveries without getting there.`,
+      );
+    }
   }
   const waits = Boolean(step.wait) && (!step.canWait || step.canWait());
   const text = step.text.map((paragraph) => p(paragraph));
@@ -368,9 +375,8 @@ function resolveTarget(target) {
 }
 
 /// A step whose commands the world refused: the tour stays, says so, and offers to try again.
-function stuckTourStep() {
-  const text = "The world did not get there: the message below says why.";
-  $("tour-text").replaceChildren(p(`${text} Try again, or end the tour.`, "waiting"));
+function stuckTourStep(why = "The world did not get there: the message below says why.") {
+  $("tour-text").replaceChildren(p(`${why} Try again, or end the tour.`, "waiting"));
   $("tour-next").textContent = "Try again";
   $("tour-next").disabled = false;
   tour.retry = true;

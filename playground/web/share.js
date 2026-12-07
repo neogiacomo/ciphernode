@@ -31,22 +31,43 @@ async function pack(value) {
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
+/// The most a link inflates to. A recipe the world replays is far smaller; a link made to inflate
+/// to much more would hold up the tab before the world could refuse it.
+const MAX_UNPACKED = 8 << 20;
+const TOO_LARGE = "it holds far more than a run";
+
 async function unpack(text) {
   const binary = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
   const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
   const inflated = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return JSON.parse(await new Response(inflated).text());
+  const reader = inflated.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > MAX_UNPACKED) {
+      await reader.cancel();
+      throw new Error(TOO_LARGE);
+    }
+    chunks.push(value);
+  }
+  return JSON.parse(await new Blob(chunks).text());
 }
 
 /// The run in a link or a file, or why there is none.
 async function readShared(text) {
   const at = text.indexOf(RUN_LINK);
   if (at >= 0) {
-    const [format, packed] = text.slice(at + RUN_LINK.length).trim().split(".", 2);
-    if (format !== RUN_FORMAT || !packed) throw new Error("it comes from another playground");
+    // The link ends where its base64url does: a chat may put words right after it.
+    const found = /^([^.\s]*)\.([A-Za-z0-9_-]+)/.exec(text.slice(at + RUN_LINK.length));
+    if (found?.[1] !== RUN_FORMAT) throw new Error("it comes from another playground");
+    const packed = found[2];
     try {
       return await unpack(packed);
-    } catch {
+    } catch (error) {
+      if (error.message === TOO_LARGE) throw error;
       throw new Error("the link is damaged, perhaps cut short");
     }
   }
@@ -68,11 +89,16 @@ function describe(recipe) {
 
 /// This run as it is now, from the server: its recipe and what is on screen, as a link.
 async function capture() {
-  const response = await world("api/recipe");
-  if (!response.ok) throw new Error(`the playground answered ${response.status}`);
-  const recipe = await response.json();
-  sharing.shared = { recipe, view: { focus: view.focus, selected: view.selected } };
-  sharing.link = `${SHARE_PAGE}${RUN_LINK}${RUN_FORMAT}.${await pack(sharing.shared)}`;
+  // What the page asked for first, so the page shows the run it shares.
+  await queue;
+  const response = await world(`api/recipe?run=${store.run ?? 0}`);
+  const recipe = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(recipe?.error ?? `the playground answered ${response.status}`);
+  // The link and the file come from the same capture, set together once it is packed.
+  const shared = { recipe, view: { focus: view.focus, selected: view.selected } };
+  const link = `${SHARE_PAGE}${RUN_LINK}${RUN_FORMAT}.${await pack(shared)}`;
+  sharing.shared = shared;
+  sharing.link = link;
   sharing.summary = `${describe(recipe)}, up to ${fmt(store.now)} s`;
   const selected = store.byId.get(view.selected);
   const where = selected

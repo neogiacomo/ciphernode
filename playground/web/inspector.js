@@ -38,8 +38,12 @@ function renderPanel() {
   // A step's page changes only as what it sent lands.
   const event = store.byId.get(view.selected);
   const landed = event ? consequences(event).length : 0;
-  const pending = event ? store.flights.filter((f) => f.cause === event.id).length : 0;
-  const key = `${store.run}:${view.selected}:${landed}:${pending}`;
+  // What it sent that is still on its way, with when each is due, which a delay or an expedite
+  // changes; and the lane's steps around it, which its arrows go to.
+  const flights = event ? store.flights.filter((f) => f.cause === event.id) : [];
+  const pending = flights.map((f) => `${f.id}@${f.due}`).join(",");
+  const around = event ? `${neighbour(event.id, -1, true)}~${neighbour(event.id, 1, true)}` : "";
+  const key = `${store.run}:${view.selected}:${landed}:${pending}:${around}`;
   if (view.panelKey === key) return;
   const same = view.panelKey?.startsWith(`${store.run}:${view.selected}:`);
   const scroll = panel.scrollTop;

@@ -141,7 +141,7 @@ function numberInput(value, min, max, onChange, step = 1) {
 }
 
 /// A chance, set in percent.
-function percentInput(chance, onChange, max = 60) {
+function percentInput(chance, onChange, max = 100) {
   const wrap = el("span", "inputs");
   const input = el("input");
   input.type = "range";
@@ -270,8 +270,25 @@ function changeNetwork(update) {
 async function applyNetwork(network) {
   const reply = await send({ op: "network", network });
   if (drawer.network === network || !reply?.ok) drawer.network = null;
-  if (reply?.ok) saved();
   renderSettings();
+  if (reply?.ok) saved();
+}
+
+/// No link: what an operator has until a change gives it one.
+function noLink(number) {
+  return { operator: number, latency: 0, drop: 0, cut: false };
+}
+
+/// Changes one operator's link in the network last asked for. A link back to no delay, no loss
+/// and no cut is no link at all.
+function changeLink(number, patch) {
+  return changeNetwork((latest) => {
+    const now = latest.links.find((l) => l.operator === number) ?? noLink(number);
+    const linked = { ...now, ...patch };
+    const links = latest.links.filter((l) => l.operator !== number);
+    if (linked.latency || linked.drop || linked.cut) links.push(linked);
+    return { ...latest, links };
+  });
 }
 
 function changeTiming(update) {
@@ -282,8 +299,8 @@ function changeTiming(update) {
 async function applyTiming(timing) {
   const reply = await send({ op: "timing", timing });
   if (drawer.timing === timing || !reply?.ok) drawer.timing = null;
-  if (reply?.ok) saved();
   renderSettings();
+  if (reply?.ok) saved();
 }
 
 // ---- Tabs ----------------------------------------------------------------------------------
@@ -331,20 +348,8 @@ function networkSettings() {
   for (const title of ["", "+ delay (s)", "lost (%)", "cut off"]) head.append(el("th", null, title));
   table.append(head);
   for (const op of store.operators) {
-    const current = network.links.find((l) => l.operator === op.number) ?? {
-      operator: op.number,
-      latency: 0,
-      drop: 0,
-      cut: false,
-    };
-    const update = (patch) =>
-      changeNetwork((latest) => {
-        const now = latest.links.find((l) => l.operator === op.number) ?? current;
-        const linked = { ...now, ...patch };
-        const links = latest.links.filter((l) => l.operator !== op.number);
-        if (linked.latency || linked.drop || linked.cut) links.push(linked);
-        return { ...latest, links };
-      });
+    const current = network.links.find((l) => l.operator === op.number) ?? noLink(op.number);
+    const update = (patch) => changeLink(op.number, patch);
     const row = el("tr");
     const cells = [
       el("span", null, `op ${op.number}`),

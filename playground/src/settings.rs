@@ -197,6 +197,15 @@ impl Network {
             if !(1..=operators).contains(&link.operator) {
                 return Err(format!("there is no operator {}", link.operator));
             }
+            if self
+                .links
+                .iter()
+                .filter(|other| other.operator == link.operator)
+                .count()
+                > 1
+            {
+                return Err(format!("op {} has more than one link", link.operator));
+            }
             if link.latency > LONGEST {
                 return Err("a link adds at most a week".into());
             }
@@ -291,10 +300,18 @@ impl Default for Setup {
     }
 }
 
+/// The largest number a page holds exactly: a larger seed would come back from a link changed.
+const MAX_SEED: u64 = (1 << 53) - 1;
+
 impl Setup {
     pub fn check(&self) -> Result<(), String> {
         if !(1..=MAX_OPERATORS).contains(&self.operators) {
             return Err(format!("a world has 1 to {MAX_OPERATORS} operators"));
+        }
+        if self.seed > MAX_SEED {
+            return Err(
+                "a seed is at most 2^53 - 1, the largest number a page holds exactly".into(),
+            );
         }
         if !(1..=1_000).contains(&self.snapshot_every) {
             return Err("snapshots come every 1 to 1,000 steps".into());

@@ -260,6 +260,9 @@ impl Contracts {
                     return Err("the key is already published");
                 }
                 let committee = request.committee.clone().ok_or("no committee")?;
+                if now > request.timeout.0 {
+                    return Err("after the DKG deadline");
+                }
                 let anchors: BTreeMap<Address, KeyAnchor> = publication
                     .attestations
                     .iter()
@@ -296,6 +299,9 @@ impl Contracts {
                 }
                 if request.stage != Stage::CiphertextReady {
                     return Err("no ciphertext to decrypt");
+                }
+                if now > request.timeout.0 {
+                    return Err("after the decryption deadline");
                 }
                 request.plaintext = Some(Published {
                     by: sender,

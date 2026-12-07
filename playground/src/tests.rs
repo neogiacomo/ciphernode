@@ -9,7 +9,7 @@
 
 use crate::{
     settings::{Link, Network, Setup, Size, Span, Terms, Timing},
-    world::{Body, Move, Recipe, Until, World},
+    world::{Body, Move, Recipe, TxView, Until, World},
 };
 use e3_protocol::{node::Stage, testing::e3, UnixSecs};
 
@@ -579,19 +579,22 @@ fn a_ciphertext_after_the_compute_deadline_is_refused_and_the_e3_fails() {
 fn the_next_fact_is_one_of_the_e3_s_own() {
     let mut world = world(Setup::default());
     stage(&mut world, "CommitteeFinalized");
-    world
-        .make(Move::Request {
-            terms: Terms::default(),
-        })
-        .expect("a second E3");
-    until(&mut world, Until::Fact { e3: 2 });
-    let last = world
-        .events()
+    for _ in 0..2 {
+        world
+            .make(Move::Request {
+                terms: Terms::default(),
+            })
+            .expect("another E3");
+    }
+    let start = world.events().len();
+    until(&mut world, Until::Fact { e3: 3 });
+    let facts: Vec<u64> = world.events()[start..]
         .iter()
-        .rev()
-        .find(|event| matches!(&event.body, Body::Tx(tx) if !tx.facts.is_empty()))
-        .expect("a call that logged a fact");
-    assert_eq!(last.e3, Some(2));
+        .filter(|event| matches!(&event.body, Body::Tx(tx) if !tx.facts.is_empty()))
+        .filter_map(|event| event.e3)
+        .collect();
+    assert_eq!(facts.last(), Some(&3), "{facts:?}");
+    assert!(facts.contains(&2), "E3 2's fact came first: {facts:?}");
 }
 
 #[test]
@@ -622,4 +625,226 @@ fn a_wait_delivers_no_more_than_its_limit() {
         .run_within(&Until::Time { at: 1_000 }, 3)
         .expect("a wait");
     assert_eq!((ran.steps, ran.reached), (3, false));
+}
+
+/// The call named `name` that the chain saw, as it took it or refused it.
+fn call<'a>(world: &'a World, name: &str) -> &'a TxView {
+    world
+        .events()
+        .iter()
+        .find_map(|event| match &event.body {
+            Body::Tx(tx) if tx.name == name => Some(tx),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no {name} call"))
+}
+
+/// The call named `name` in flight, stepping until there is one.
+fn call_in_flight(world: &mut World, name: &str) -> u64 {
+    for _ in 0..2_000 {
+        let state = world.state(0);
+        let call = state
+            .flights
+            .iter()
+            .find(|f| f.kind == "tx" && f.name == name);
+        if let Some(id) = call.map(|flight| flight.id) {
+            return id;
+        }
+        drop(state);
+        world.make(Move::Steps { count: 1 }).expect("a step");
+    }
+    panic!("no {name} call came in flight");
+}
+
+#[test]
+fn a_key_that_lands_after_the_dkg_deadline_is_refused() {
+    // The key is on its way at 120, due at 121. A 100 s DKG window ends at 200: delayed by 80 s,
+    // the key lands at 201, before any node can mark the E3 failed.
+    let terms = Terms {
+        dkg: 100,
+        ..Terms::default()
+    };
+    let mut world = world(Setup {
+        terms,
+        ..Setup::default()
+    });
+    let key = call_in_flight(&mut world, "PublishCommittee");
+    world.act(key, "delay", 80).expect("a delay");
+    ended(&mut world);
+    let landed = world
+        .events()
+        .iter()
+        .find_map(|event| match &event.body {
+            Body::Tx(tx) if event.item == Some(key) => Some(tx),
+            _ => None,
+        })
+        .expect("the key landed");
+    assert!(!landed.accepted);
+    assert_eq!(landed.reason, Some("after the DKG deadline"));
+    assert_eq!(world.reached(1, "KeyPublished"), None);
+    assert_eq!(world.stage(1), Some(Stage::Failed));
+}
+
+#[test]
+fn a_plaintext_that_lands_after_the_decryption_deadline_is_refused() {
+    // The plaintext is due at 428. A 10 s decryption window from the ciphertext at 421 ends at
+    // 431: delayed by 4 s, the plaintext lands at 432, before any node can mark the E3 failed.
+    let terms = Terms {
+        decryption_window: 10,
+        ..Terms::default()
+    };
+    let mut world = world(Setup {
+        terms,
+        ..Setup::default()
+    });
+    let plaintext = call_in_flight(&mut world, "PublishPlaintext");
+    world.act(plaintext, "delay", 4).expect("a delay");
+    ended(&mut world);
+    let publication = call(&world, "PublishPlaintext");
+    assert!(!publication.accepted);
+    assert_eq!(publication.reason, Some("after the decryption deadline"));
+    assert_eq!(world.stage(1), Some(Stage::Failed));
+}
+
+#[test]
+fn an_e3_has_not_ended_while_a_node_has_yet_to_read_it() {
+    let mut world = world(Setup::default());
+    // Op 2 reads the chain a day late: the others are done with E3 1 long before it sees it.
+    world
+        .make(Move::Lag {
+            operator: 2,
+            secs: 86_400,
+        })
+        .expect("a lag");
+    ended(&mut world);
+    assert!(world.state(0).now > 86_400);
+}
+
+#[test]
+fn gossip_in_flight_across_a_new_split_is_lost() {
+    let mut world = world(Setup::default());
+    let (item, to) = loop {
+        let state = world.state(0);
+        let gossip = state.flights.iter().find(|flight| flight.kind == "gossip");
+        if let Some(flight) = gossip {
+            break (flight.id, flight.lane);
+        }
+        drop(state);
+        world.make(Move::Steps { count: 1 }).expect("a step");
+    };
+    // Cut its recipient off before it lands.
+    let split = Network {
+        links: vec![Link {
+            operator: to,
+            cut: true,
+            ..Link::default()
+        }],
+        ..Network::default()
+    };
+    world
+        .make(Move::Network { network: split })
+        .expect("a split");
+    while world
+        .state(0)
+        .flights
+        .iter()
+        .any(|flight| flight.id == item)
+    {
+        world.make(Move::Steps { count: 1 }).expect("a step");
+    }
+    let landed = world
+        .events()
+        .iter()
+        .find(|event| event.item == Some(item))
+        .expect("it landed");
+    assert!(
+        matches!(&landed.body, Body::Lost { reason, .. } if reason.contains("split")),
+        "{:?}",
+        landed.summary
+    );
+}
+
+#[test]
+fn a_delayed_timer_keeps_its_time_while_its_deadline_holds() {
+    let mut world = world(Setup::default());
+    stage(&mut world, "Requested");
+    let timer = |world: &World| {
+        let state = world.state(0);
+        let tick = state
+            .flights
+            .iter()
+            .find(|f| f.kind == "tick" && f.lane == 4);
+        tick.map(|flight| (flight.id, flight.due))
+    };
+    while timer(&world).is_none() {
+        world.make(Move::Steps { count: 1 }).expect("a step");
+    }
+    let (tick, due) = timer(&world).expect("op 4's timer");
+    world.act(tick, "delay", 60).expect("a delay");
+    // Op 4's drain setting reaches it, and leaves its deadline as it was.
+    world
+        .make(Move::Drain {
+            operator: 4,
+            on: true,
+        })
+        .expect("a drain");
+    let setting = |world: &World| {
+        let state = world.state(0);
+        state
+            .flights
+            .iter()
+            .any(|f| f.kind == "setting" && f.lane == 4)
+    };
+    while setting(&world) {
+        world.make(Move::Steps { count: 1 }).expect("a step");
+    }
+    assert_eq!(timer(&world).map(|(_, due)| due), Some(due + 60));
+}
+
+#[test]
+fn a_run_records_no_more_than_a_replay_takes() {
+    let mut world = world(Setup::default());
+    for secs in 0..10_000 {
+        world
+            .make(Move::Lag {
+                operator: 1,
+                secs: secs % 2,
+            })
+            .expect("a change");
+    }
+    let full = world.make(Move::Lag {
+        operator: 1,
+        secs: 5,
+    });
+    let Err(error) = full else {
+        panic!("the recipe is full");
+    };
+    assert!(error.contains("at most 10000 changes"), "{error}");
+    assert!(World::replay(&world.recipe(), 1).is_ok());
+}
+
+#[test]
+fn a_setup_names_each_link_once_and_holds_its_seed_exactly() {
+    let twice = Network {
+        links: vec![
+            Link {
+                operator: 1,
+                latency: 5,
+                ..Link::default()
+            },
+            Link {
+                operator: 1,
+                cut: true,
+                ..Link::default()
+            },
+        ],
+        ..Network::default()
+    };
+    let error = twice.check(4).expect_err("two links for op 1");
+    assert!(error.contains("more than one link"), "{error}");
+    let seed = Setup {
+        seed: 1 << 53,
+        ..Setup::default()
+    };
+    assert!(seed.check().is_err());
 }

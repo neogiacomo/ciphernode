@@ -248,7 +248,10 @@ let queue = Promise.resolve();
 
 /// Commands go one at a time, in order; each reply brings the world as it now is.
 function send(command, options = {}) {
-  queue = queue.then(() => post(command, options)).catch(() => null);
+  // The run the page shows as the command is asked for. One asked for while a new world is on its
+  // way names this run's operators and items: the world refuses it, not apply it to the new one.
+  const run = store.run ?? 0;
+  queue = queue.then(() => post(command, { ...options, run })).catch(() => null);
   return queue;
 }
 
@@ -286,14 +289,16 @@ async function post(command, options) {
   }
 }
 
-async function deliver(command, { animate = false, quiet = false } = {}) {
+async function deliver(command, { animate = false, quiet = false, run = store.run ?? 0 } = {}) {
   let reply;
   try {
     const response = await world("api/command", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ since: store.cursor, run: store.run ?? 0, command }),
+      body: JSON.stringify({ since: store.cursor, run, command }),
     });
+    // A world that stopped, as one whose WebAssembly panicked, answers nothing useful again.
+    if (response.status >= 500) throw new Error(`the world answered ${response.status}`);
     reply = await response.json();
   } catch {
     failures += 1;
@@ -310,6 +315,7 @@ async function deliver(command, { animate = false, quiet = false } = {}) {
 async function load() {
   try {
     const response = await world(`api/state?since=${store.cursor}&run=${store.run ?? 0}`);
+    if (response.status >= 500) throw new Error(`the world answered ${response.status}`);
     const state = await response.json();
     if (!response.ok) return toast(state.error ?? SILENT, true);
     absorb(state, false);
@@ -1582,19 +1588,9 @@ function toggle(text, on, handler) {
   return button;
 }
 
-/// Changes one operator's own link in the network's settings.
+/// Changes one operator's own link in the network's settings, as the settings drawer does.
 function setLink(number, change) {
-  const network = structuredClone(store.network);
-  const current = network.links.find((l) => l.operator === number) ?? {
-    operator: number,
-    latency: 0,
-    drop: 0,
-    cut: false,
-  };
-  const updated = { ...current, ...change };
-  network.links = network.links.filter((l) => l.operator !== number);
-  if (updated.latency || updated.drop || updated.cut) network.links.push(updated);
-  return send({ op: "network", network });
+  return changeLink(number, change);
 }
 
 function operatorMenu(number, anchor) {
@@ -1755,10 +1751,15 @@ async function reset(overrides = {}) {
   const setup = {
     ...prefs.world,
     terms: prefs.terms,
-    network: store.network ?? undefined,
-    timing: store.timing ?? undefined,
+    network: drawer.network ?? store.network ?? undefined,
+    timing: drawer.timing ?? store.timing ?? undefined,
     ...overrides,
   };
+  // A link to an operator the new world does not have would stop it from starting.
+  if (setup.network) {
+    const links = setup.network.links.filter((link) => link.operator <= setup.operators);
+    setup.network = { ...setup.network, links };
+  }
   return send({ op: "reset", setup });
 }
 
@@ -1964,7 +1965,8 @@ function focusOn(e3) {
   renderRows();
   renderHeads();
   renderBand(false);
-  renderStrip();
+  // The strip, and Run to, whose targets are the focused E3's.
+  renderControls();
   view.panelKey = null;
   renderPanel();
 }

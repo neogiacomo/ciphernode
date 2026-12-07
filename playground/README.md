@@ -26,7 +26,8 @@ runs from its request to its key in about 4 s there.
 
 `python3 docs/site.py` builds the published site into `target/site`: the explorer with the book, the
 playground's page, and its world, built with `wasm-pack` for the `wasm32-unknown-unknown` target
-that `rust-toolchain.toml` installs. Serve it with any static server, such as
+that `rust-toolchain.toml` installs. Install `wasm-pack` first, the version CI uses, with
+`cargo install wasm-pack --version 0.13.1 --locked`. Serve it with any static server, such as
 `python3 -m http.server -d target/site`. CI builds it for every pull request, and publishes it from
 `main`.
 
@@ -167,4 +168,6 @@ cargo test -p e3-playground
 ## Safety
 
 The server listens only on `127.0.0.1`. It answers only requests addressed to its own host and port.
-It takes commands only as JSON, and only from its own page's origin.
+It takes commands only as JSON. A browser names the page a request comes from in its `Origin`
+header, and the server refuses commands from any other page. A request without that header comes
+from a program on this machine, such as `curl`, not from a page, and the server takes it.

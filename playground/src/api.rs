@@ -39,8 +39,15 @@ pub fn answer(world: &mut World, method: &str, path: &str, query: &str, body: &[
             let since = since(world, param("run"), param("since"));
             Answer::json(200, &world.state(since))
         }
-        // The run so far, as the recipe that rebuilds it: what a shared link carries.
-        ("GET", "/api/recipe") => Answer::json(200, &world.recipe()),
+        // The run so far, as the recipe that rebuilds it: what a shared link carries. A page that
+        // shows an earlier run must not share this one in its name.
+        ("GET", "/api/recipe") => match param("run") == Some(world.run_id()) {
+            true => Answer::json(200, &world.recipe()),
+            false => Answer::error(
+                409,
+                "this page shows an earlier run. Reload it to share the current one",
+            ),
+        },
         ("GET", "/api/inspect") => {
             let inspection = param("event").and_then(|event| world.inspect(event));
             match inspection {
@@ -175,7 +182,8 @@ fn command(world: &mut World, body: &[u8]) -> Answer {
             since = 0;
             None
         }),
-        Command::Step { count } => {
+        // A command delivers a run's worth at most, however it asks for steps.
+        Command::Step { count } | Command::Move(Move::Steps { count }) => {
             let count = count.clamp(1, MAX_RUN);
             world.make(Move::Steps { count }).map(|made| made.ran)
         }

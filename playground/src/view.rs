@@ -198,6 +198,18 @@ pub fn field_variant<'a>(printed: &'a str, field: &str) -> Option<&'a str> {
     Some(&rest[..end])
 }
 
+/// Whether a decryption's field, printed after its roster, holds something. The roster comes just
+/// before its key and ciphertext, and holds only addresses.
+fn printed_some(printed: &str, field: &str) -> bool {
+    let after = printed
+        .find("roster: ")
+        .map_or(printed, |at| &printed[at..]);
+    let pattern = format!(", {field}: ");
+    after
+        .find(&pattern)
+        .is_some_and(|at| !after[at + pattern.len()..].starts_with("None"))
+}
+
 pub fn e3_number(e3: &E3Id) -> u64 {
     e3.number.saturating_to()
 }
@@ -726,7 +738,15 @@ pub fn progress(node: &Node, e3: &E3Id) -> Option<Progress> {
             (None, "Checking", _) => at(5, "decryption", "9 · checking shares", false),
             (None, "Combining", _) => at(5, "decryption", "9 · combining", false),
             (None, "Submitted", _) => at(5, "decryption", "9 · plaintext sent", false),
-            (None, _, "Waiting") => at(5, "decryption", "9 · waiting for the ciphertext", false),
+            // A member outside the roster has no key: it makes no share, and collects the others'.
+            (None, _, "Waiting") => match (
+                printed_some(&printed, "ciphertext"),
+                printed_some(&printed, "key"),
+            ) {
+                (false, _) => at(5, "decryption", "9 · waiting for the ciphertext", false),
+                (true, false) => at(5, "decryption", "9 · no key: collecting shares", false),
+                (true, true) => at(5, "decryption", "9 · ciphertext in", false),
+            },
             (None, _, "Making") => at(5, "decryption", "9 · making its share", false),
             (None, _, "Signing") => at(5, "decryption", "9 · signing its share", false),
             (None, _, _) => at(5, "decryption", "9 · share sent", false),
