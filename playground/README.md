@@ -106,6 +106,20 @@ for 300 s once the key is published, and has an hour to publish the ciphertext. 
 has an hour to publish the plaintext. Every proof, check, fetch, gossip message and call takes a
 second. **Settings** changes all of these.
 
+## Sharing a run
+
+**Share this run**, at the top of the page, makes a link that rebuilds the run in a colleague's
+playground: the same settings, every change you made, in order, and the same moment, with the E3
+and the row you had selected. The world is deterministic, so a run travels as its recipe: the
+setup it started from, then each move since, such as how many things were delivered, a crash, a
+network change, or a delay on one item in flight. The server keeps it as you go, at `/api/recipe`.
+
+The link, `http://127.0.0.1:4747/#run=1.…`, carries the recipe compressed in its address. It opens
+in a playground running on the usual port; on another port, paste it in that playground's Share.
+A long run can go as a file instead, which Share also opens. Opening a run replaces the world you
+have. A run recorded by another version of the playground opens with a warning, since it may not
+replay to the same world.
+
 ## How it differs from `e3-sim`
 
 `e3-sim` tests properties of whole committees, with random faults. The playground's world takes one

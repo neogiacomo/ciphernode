@@ -12,10 +12,9 @@
 //! commands only as JSON from its own origin.
 
 use crate::{
-    settings::{Network, Setup, Terms, Timing},
-    world::{Ran, Until, World, MAX_RUN},
+    settings::Setup,
+    world::{Move, Ran, Recipe, Until, World, MAX_RUN, VERSION},
 };
-use e3_protocol::UnixSecs;
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
@@ -38,6 +37,7 @@ const PAGE: &[(&str, &str, &str)] = &[
     ("inspector.js", JS, include_str!("../web/inspector.js")),
     ("settings.js", JS, include_str!("../web/settings.js")),
     ("tour.js", JS, include_str!("../web/tour.js")),
+    ("share.js", JS, include_str!("../web/share.js")),
 ];
 const FONT: &[u8] = include_bytes!("../../docs/explorer/fonts/openmono-regular-latin.woff2");
 const FONT_BOLD: &[u8] = include_bytes!("../../docs/explorer/fonts/openmono-bold-latin.woff2");
@@ -249,6 +249,11 @@ fn route(shared: &Shared, request: &Request) -> Response {
             let since = since(&world, request.param("run"), request.param("since"));
             Response::json(200, &world.state(since))
         }
+        // The run so far, as the recipe that rebuilds it: what a shared link carries.
+        ("GET", "/api/recipe") => {
+            let world = shared.world.lock().expect("the world lock");
+            Response::json(200, &world.recipe())
+        }
         ("GET", "/api/inspect") => {
             let world = shared.world.lock().expect("the world lock");
             let inspection = request
@@ -345,6 +350,10 @@ enum Command {
     Reset {
         setup: Setup,
     },
+    /// The world a shared run's recipe makes.
+    Replay {
+        recipe: Recipe,
+    },
     /// Deliver the next `count` things in flight.
     Step {
         count: usize,
@@ -352,57 +361,10 @@ enum Command {
     Run {
         until: Until,
     },
-    /// A new E3 on `terms`.
-    Request {
-        terms: Terms,
-    },
-    Crash {
-        operator: u64,
-    },
-    Down {
-        operator: u64,
-    },
-    Up {
-        operator: u64,
-    },
-    Stall {
-        operator: u64,
-        on: bool,
-    },
-    Cheat {
-        operator: u64,
-        on: bool,
-    },
-    Lag {
-        operator: u64,
-        secs: UnixSecs,
-    },
-    /// The operator takes no new E3, or takes them again.
-    Drain {
-        operator: u64,
-        on: bool,
-    },
-    /// The bonding registry changes the operator's ticket balance or activity.
-    Registry {
-        operator: u64,
-        #[serde(default)]
-        tickets: Option<u64>,
-        #[serde(default)]
-        active: Option<bool>,
-    },
-    Network {
-        network: Network,
-    },
-    Timing {
-        timing: Timing,
-    },
-    /// Drop, delay, duplicate, expedite or fail one item in flight.
-    Act {
-        item: u64,
-        action: String,
-        #[serde(default)]
-        secs: UnixSecs,
-    },
+    /// A change the world's recipe records: a request, a fault, a setting, or an action on an
+    /// item in flight.
+    #[serde(untagged)]
+    Move(Move),
 }
 
 #[derive(Serialize)]
@@ -412,6 +374,8 @@ struct Reply<S> {
     ran: Option<Ran>,
     /// The E3 a request asked for: on chain once its call lands.
     requested: Option<u64>,
+    /// Something the page should say, as when a shared run comes from another playground.
+    note: Option<String>,
     state: Option<S>,
 }
 
@@ -422,6 +386,7 @@ impl Reply<()> {
             error: Some(error),
             ran: None,
             requested: None,
+            note: None,
             state: None,
         }
     }
@@ -449,6 +414,7 @@ fn command(shared: &Shared, request: &Request) -> Response {
     let mut world = shared.world.lock().expect("the world lock");
     let mut since = since(&world, Some(envelope.run), Some(envelope.since));
     let mut requested = None;
+    let mut note = None;
     let outcome: Result<Option<Ran>, String> = match envelope.command {
         Command::Reset { setup } => setup.check().map(|()| {
             let run = world.run_id() + 1;
@@ -456,30 +422,27 @@ fn command(shared: &Shared, request: &Request) -> Response {
             since = 0;
             None
         }),
-        Command::Step { count } => {
-            let count = count.clamp(1, MAX_RUN);
-            world.run(&Until::Steps { count }).map(Some)
-        }
-        Command::Run { until } => world.run(&until).map(Some),
-        Command::Request { terms } => world.request(terms).map(|e3| {
-            requested = Some(e3);
+        Command::Replay { recipe } => World::replay(&recipe, world.run_id() + 1).map(|replayed| {
+            if recipe.version != VERSION {
+                note = Some(format!(
+                    "This run was recorded by playground {}, and this one is {VERSION}: it \
+                         may not replay to the same world.",
+                    recipe.version
+                ));
+            }
+            *world = replayed;
+            since = 0;
             None
         }),
-        Command::Crash { operator } => world.crash(operator).map(|()| None),
-        Command::Down { operator } => world.set_online(operator, false).map(|()| None),
-        Command::Up { operator } => world.set_online(operator, true).map(|()| None),
-        Command::Stall { operator, on } => world.set_stalled(operator, on).map(|()| None),
-        Command::Cheat { operator, on } => world.set_faulty(operator, on).map(|()| None),
-        Command::Lag { operator, secs } => world.set_lag(operator, secs).map(|()| None),
-        Command::Drain { operator, on } => world.set_draining(operator, on).map(|()| None),
-        Command::Registry {
-            operator,
-            tickets,
-            active,
-        } => world.set_registry(operator, tickets, active).map(|()| None),
-        Command::Network { network } => world.set_network(network).map(|()| None),
-        Command::Timing { timing } => world.set_timing(timing).map(|()| None),
-        Command::Act { item, action, secs } => world.act(item, &action, secs).map(|()| None),
+        Command::Step { count } => {
+            let count = count.clamp(1, MAX_RUN);
+            world.make(Move::Steps { count }).map(|made| made.ran)
+        }
+        Command::Run { until } => world.run(&until).map(Some),
+        Command::Move(change) => world.make(change).map(|made| {
+            requested = made.requested;
+            made.ran
+        }),
     };
     let (ok, error, ran) = match outcome {
         Ok(ran) => (true, None, ran),
@@ -493,6 +456,7 @@ fn command(shared: &Shared, request: &Request) -> Response {
             error,
             ran,
             requested,
+            note,
             state: Some(world.state(since)),
         },
     )
@@ -575,6 +539,38 @@ mod tests {
         assert_eq!(reply["ran"]["steps"], 3);
         let events = reply["state"]["events"].as_array().expect("events");
         assert!(events.iter().any(|event| event["type"] == "tx"));
+    }
+
+    #[test]
+    fn a_run_shared_as_its_recipe_replays_to_the_same_world() {
+        let shared = shared();
+        let origin = ("Origin", "http://127.0.0.1:4747");
+        let post = |body: &str| {
+            route(
+                &shared,
+                &request("POST", "/api/command", &[HOST, JSON, origin], body),
+            )
+        };
+        post(STEP);
+        post(r#"{"since":0,"run":1,"command":{"op":"crash","operator":4}}"#);
+        let response = route(&shared, &request("GET", "/api/recipe", &[HOST], ""));
+        assert_eq!(response.status, 200);
+        let recipe: serde_json::Value = serde_json::from_slice(&response.body).expect("JSON");
+        let moves = serde_json::json!([
+            { "op": "steps", "count": 3 },
+            { "op": "crash", "operator": 4 },
+        ]);
+        assert_eq!(recipe["moves"], moves);
+        let before = shared.world.lock().expect("the world").events().len();
+        let replay = serde_json::json!({
+            "since": 0,
+            "run": 1,
+            "command": { "op": "replay", "recipe": recipe },
+        });
+        assert_eq!(post(&replay.to_string()).status, 200);
+        let world = shared.world.lock().expect("the world");
+        assert_eq!(world.run_id(), 2);
+        assert_eq!(world.events().len(), before);
     }
 
     #[test]

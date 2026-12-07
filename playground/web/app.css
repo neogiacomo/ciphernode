@@ -2031,3 +2031,34 @@ body.busy #next {
     animation: none;
   }
 }
+
+/* ---- Sharing a run ---- */
+
+#share-button {
+  padding: 3px 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.share-row {
+  display: flex;
+  gap: 8px;
+}
+.share-row input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--ink);
+  font-size: 12px;
+  background: var(--tint);
+}
+.share-inner h3 {
+  margin-top: 8px;
+}
+.share-inner code {
+  padding: 0 3px;
+  font-size: 12px;
+  background: var(--tint);
+}
+.share-file {
+  cursor: pointer;
+}

@@ -13,8 +13,10 @@
 //! announcement before journaling it, stops work the node no longer owes, and after a restart lets
 //! the chain reader catch up before it runs the effects the outbox still holds.
 
+mod recipe;
 mod report;
 
+pub use recipe::{Move, Recipe, VERSION};
 pub use report::{Body, Event};
 
 use crate::{
@@ -247,6 +249,8 @@ pub struct World {
     lost: Vec<(u64, Label, E3Id, &'static str)>,
     /// While the registry is set up at time 0.
     setting_up: bool,
+    /// Every move since the setup, in order: the world's recipe.
+    moves: Vec<Move>,
 }
 
 fn key_name(key: EffectKey) -> String {
@@ -345,6 +349,7 @@ impl World {
             requested: 0,
             lost: Vec::new(),
             setting_up: true,
+            moves: Vec::new(),
         };
         world.register();
         while world.next_due() == Some(0) {
@@ -477,7 +482,15 @@ impl World {
         true
     }
 
+    /// Delivers until `until`, and records what it delivered in the world's recipe.
     pub fn run(&mut self, until: &Until) -> Result<Ran, String> {
+        let before = self.now;
+        let ran = self.advance(until)?;
+        self.record_run(until, &ran, before);
+        Ok(ran)
+    }
+
+    fn advance(&mut self, until: &Until) -> Result<Ran, String> {
         let target = match until {
             Until::Stage { e3, stage } => Some((
                 *e3,

@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+//
+// This file is provided WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY
+// or FITNESS FOR A PARTICULAR PURPOSE.
+
+//! A run as a recipe: the setup it started from, then every move since, in order. The world is
+//! deterministic, so the same playground replays a recipe to the same world, at the same moment.
+//! That is how a run is shared.
+
+use super::{Ran, Until, World, MAX_RUN};
+use crate::settings::{Network, Setup, Terms, Timing};
+use e3_protocol::UnixSecs;
+use serde::{Deserialize, Serialize};
+
+/// The playground that records a recipe. Another version may replay it to a different world.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The most a recipe may ask of a replay. A Small committee's whole E3 is about 8,000 steps.
+const MAX_MOVES: usize = 10_000;
+const MAX_STEPS: usize = 1_000_000;
+
+/// One change to a world after its setup.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Move {
+    /// Deliver the next `count` things in flight, as Step, Play and Run to do.
+    Steps {
+        count: usize,
+    },
+    /// Deliver everything due until `at`, and let the clock reach it.
+    Wait {
+        at: UnixSecs,
+    },
+    Request {
+        terms: Terms,
+    },
+    Crash {
+        operator: u64,
+    },
+    Down {
+        operator: u64,
+    },
+    Up {
+        operator: u64,
+    },
+    Stall {
+        operator: u64,
+        on: bool,
+    },
+    Cheat {
+        operator: u64,
+        on: bool,
+    },
+    Lag {
+        operator: u64,
+        secs: UnixSecs,
+    },
+    Drain {
+        operator: u64,
+        on: bool,
+    },
+    Registry {
+        operator: u64,
+        #[serde(default)]
+        tickets: Option<u64>,
+        #[serde(default)]
+        active: Option<bool>,
+    },
+    Network {
+        network: Network,
+    },
+    Timing {
+        timing: Timing,
+    },
+    Act {
+        item: u64,
+        action: String,
+        #[serde(default)]
+        secs: UnixSecs,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Recipe {
+    /// The playground that recorded it.
+    pub version: String,
+    pub setup: Setup,
+    pub moves: Vec<Move>,
+}
+
+/// What a move did, for the page.
+#[derive(Debug, Default)]
+pub struct Made {
+    pub ran: Option<Ran>,
+    /// The E3 a request asked for.
+    pub requested: Option<u64>,
+}
+
+impl World {
+    /// The recipe of this world so far.
+    pub fn recipe(&self) -> Recipe {
+        Recipe {
+            version: VERSION.into(),
+            setup: self.setup.clone(),
+            moves: self.moves.clone(),
+        }
+    }
+
+    /// Makes a move, and records it in the world's recipe.
+    pub fn make(&mut self, change: Move) -> Result<Made, String> {
+        let mut made = Made::default();
+        match &change {
+            // A run records what it delivered itself.
+            Move::Steps { count } => {
+                made.ran = Some(self.steps(*count)?);
+                return Ok(made);
+            }
+            Move::Wait { at } => {
+                made.ran = Some(self.run(&Until::Time { at: *at })?);
+                return Ok(made);
+            }
+            Move::Request { terms } => made.requested = Some(self.request(*terms)?),
+            Move::Crash { operator } => self.crash(*operator)?,
+            Move::Down { operator } => self.set_online(*operator, false)?,
+            Move::Up { operator } => self.set_online(*operator, true)?,
+            Move::Stall { operator, on } => self.set_stalled(*operator, *on)?,
+            Move::Cheat { operator, on } => self.set_faulty(*operator, *on)?,
+            Move::Lag { operator, secs } => self.set_lag(*operator, *secs)?,
+            Move::Drain { operator, on } => self.set_draining(*operator, *on)?,
+            Move::Registry {
+                operator,
+                tickets,
+                active,
+            } => self.set_registry(*operator, *tickets, *active)?,
+            Move::Network { network } => self.set_network(network.clone())?,
+            Move::Timing { timing } => self.set_timing(*timing)?,
+            Move::Act { item, action, secs } => self.act(*item, action, *secs)?,
+        }
+        self.moves.push(change);
+        Ok(made)
+    }
+
+    /// Delivers the next `count` things, a run's worth at a time.
+    fn steps(&mut self, count: usize) -> Result<Ran, String> {
+        let mut ran = Ran {
+            steps: 0,
+            reached: true,
+        };
+        while ran.steps < count {
+            let chunk = (count - ran.steps).min(MAX_RUN);
+            let delivered = self.run(&Until::Steps { count: chunk })?.steps;
+            ran.steps += delivered;
+            if delivered < chunk {
+                ran.reached = false;
+                break;
+            }
+        }
+        Ok(ran)
+    }
+
+    /// Records what a run did: steps join the steps before them, and a run to a time that the
+    /// clock reached is a wait, which a replay repeats the same way.
+    pub(super) fn record_run(&mut self, until: &Until, ran: &Ran, before: UnixSecs) {
+        if let Until::Time { at } = until {
+            if ran.reached && (ran.steps > 0 || *at > before) {
+                self.moves.push(Move::Wait { at: *at });
+                return;
+            }
+        }
+        if ran.steps == 0 {
+            return;
+        }
+        match self.moves.last_mut() {
+            Some(Move::Steps { count }) => *count += ran.steps,
+            _ => self.moves.push(Move::Steps { count: ran.steps }),
+        }
+    }
+
+    /// The world a recipe makes, as run `run`.
+    pub fn replay(recipe: &Recipe, run: u64) -> Result<World, String> {
+        recipe.setup.check()?;
+        if recipe.moves.len() > MAX_MOVES {
+            return Err(format!("a run holds at most {MAX_MOVES} changes"));
+        }
+        let steps: usize = recipe
+            .moves
+            .iter()
+            .map(|change| match change {
+                Move::Steps { count } => *count,
+                _ => 0,
+            })
+            .sum();
+        if steps > MAX_STEPS {
+            return Err(format!("a run delivers at most {MAX_STEPS} things"));
+        }
+        let mut world = World::new(recipe.setup.clone(), run);
+        let total = recipe.moves.len();
+        for (index, change) in recipe.moves.iter().enumerate() {
+            world.make(change.clone()).map_err(|error| {
+                format!(
+                    "this run cannot be rebuilt: change {} of {total}: {error}",
+                    index + 1
+                )
+            })?;
+        }
+        Ok(world)
+    }
+}

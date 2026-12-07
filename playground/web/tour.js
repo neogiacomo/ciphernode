@@ -148,6 +148,13 @@ const DASHBOARD_TOUR = [
     ],
   },
   {
+    target: "#share-button",
+    title: "Share a run",
+    text: [
+      "A link that rebuilds this run in a colleague's playground: the same settings, every change you made, in order, and the same moment, with the row you selected.",
+    ],
+  },
+  {
     title: "That is the page",
     text: [
       "Next, follow one E3 from its request to its plaintext. That starts a new world, and stops at each phase to show you where it happens.",

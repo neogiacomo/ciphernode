@@ -9,7 +9,7 @@
 
 use crate::{
     settings::{Link, Network, Setup, Size, Span, Terms, Timing},
-    world::{Body, Until, World},
+    world::{Body, Move, Recipe, Until, World},
 };
 use e3_protocol::{node::Stage, testing::e3};
 
@@ -445,5 +445,68 @@ fn every_event_tells_what_happened() {
         aggregator.summary.contains("proposed the roster"),
         "{}",
         aggregator.summary
+    );
+}
+
+#[test]
+fn a_recipe_replays_to_the_same_world() {
+    let mut world = world(Setup::default());
+    world.make(Move::Steps { count: 3 }).expect("steps");
+    // The tickets are in by 50, and nothing is due until the ticket deadline: the clock still
+    // moves to 50, which a recipe keeps as a wait.
+    until(&mut world, Until::Time { at: 50 });
+    stage(&mut world, "CommitteeFinalized");
+    world.make(Move::Steps { count: 3 }).expect("steps");
+    world.make(Move::Crash { operator: 4 }).expect("a crash");
+    let cut = Network {
+        links: vec![Link {
+            operator: 1,
+            cut: true,
+            ..Link::default()
+        }],
+        ..Network::default()
+    };
+    world.make(Move::Network { network: cut }).expect("a split");
+    let state = world.state(0);
+    let item = state
+        .flights
+        .iter()
+        .find(|flight| flight.actions.contains(&"delay"))
+        .map(|flight| flight.id)
+        .expect("something to delay");
+    drop(state);
+    let delay = Move::Act {
+        item,
+        action: "delay".into(),
+        secs: 60,
+    };
+    world.make(delay).expect("a delay");
+    let requested = world.make(Move::Request {
+        terms: Terms::default(),
+    });
+    assert_eq!(requested.expect("a request").requested, Some(2));
+    stage(&mut world, "KeyPublished");
+    world.make(Move::Steps { count: 300 }).expect("steps");
+
+    // As a link carries it: through JSON.
+    let json = serde_json::to_string(&world.recipe()).expect("the recipe serializes");
+    let recipe: Recipe = serde_json::from_str(&json).expect("the recipe parses");
+    assert!(recipe.moves.contains(&Move::Wait { at: 50 }));
+    let replayed = World::replay(&recipe, 1).expect("the recipe replays");
+    let state = |world: &World| serde_json::to_string(&world.state(0)).expect("the state");
+    assert_eq!(state(&replayed), state(&world));
+    assert_eq!(replayed.recipe(), world.recipe());
+}
+
+#[test]
+fn a_recipe_with_a_bad_change_names_it() {
+    let mut recipe = world(Setup::default()).recipe();
+    recipe.moves = vec![Move::Steps { count: 5 }, Move::Crash { operator: 9 }];
+    let error = World::replay(&recipe, 1)
+        .err()
+        .expect("op 9 does not exist");
+    assert_eq!(
+        error,
+        "this run cannot be rebuilt: change 2 of 2: there is no operator 9"
     );
 }
