@@ -21,11 +21,17 @@
   unicode-range: U+0063-0065, U+006E-0070;
 }
 
-/* Two themes, black on white and white on black. Code takes GitHub's syntax colors for each. */
+/* Two themes: dark ink on warm paper, and white on the dark of the Interfold's website. The one
+   color is the Interfold's mint, the same in both, and never mixed into another shade. What is
+   selected or current is filled with it, with dark text on top, and a line of it runs under the
+   masthead, each section's heading and each quote. Everything else is ink on paper. Code takes
+   GitHub's syntax colors for each theme. */
 :root {
   color-scheme: light;
-  --paper: #fff;
-  --ink: #000;
+  --paper: #fffaf0;
+  --ink: #14201b;
+  --mint: #82f5ad;
+  --on-mint: #14201b;
   --code-tint: #eff1f3;
   --tok-keyword: #cf222e;
   --tok-type: #953800;
@@ -43,7 +49,7 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --paper: #000;
+  --paper: #121718;
   --ink: #fff;
   --code-tint: #2c2f34;
   --tok-keyword: #ff7b72;
@@ -54,8 +60,8 @@
   --tok-comment: #8b949e;
 }
 ::selection {
-  color: var(--paper);
-  background: var(--ink);
+  color: var(--on-mint);
+  background: var(--mint);
 }
 
 * {
@@ -102,7 +108,7 @@ select:focus-visible {
   padding: 8px;
 }
 .masthead {
-  border-bottom: 1px solid;
+  border-bottom: 3px solid var(--mint);
 }
 .masthead-inner,
 .brand,
@@ -153,8 +159,8 @@ select:focus-visible {
   cursor: pointer;
 }
 .theme button[aria-pressed="true"] {
-  color: var(--paper);
-  background: var(--ink);
+  color: var(--on-mint);
+  background: var(--mint);
 }
 .theme button[aria-pressed="false"]:hover {
   text-decoration: underline;
@@ -198,8 +204,8 @@ h1 {
   font-size: 13px;
 }
 .modes a[aria-current] {
-  color: var(--paper);
-  background: var(--ink);
+  color: var(--on-mint);
+  background: var(--mint);
 }
 .modes a:not([aria-current]):hover,
 .index-link:hover {
@@ -250,8 +256,8 @@ h1 {
   font-size: 14px;
 }
 .index-link[aria-current] {
-  background: var(--ink);
-  color: var(--paper);
+  color: var(--on-mint);
+  background: var(--mint);
 }
 .index-link[aria-current]::after {
   content: "→";
@@ -355,8 +361,9 @@ a.map-node:hover .node-name,
 }
 .focal {
   min-height: 61px;
-  background: var(--ink);
-  color: var(--paper);
+  border-color: var(--mint);
+  background: var(--mint);
+  color: var(--on-mint);
 }
 .empty {
   text-align: center;
@@ -376,7 +383,7 @@ figcaption {
 }
 blockquote {
   padding-left: 14px;
-  border-left: 2px solid;
+  border-left: 3px solid var(--mint);
   font-size: 15px;
   line-height: 1.6;
 }
@@ -458,6 +465,15 @@ summary {
   font-size: 20px;
   line-height: 1.3;
 }
+/* Each section of a chapter opens on a short length of the masthead's rule. */
+.md h3::after {
+  content: "";
+  display: block;
+  width: 48px;
+  height: 2px;
+  margin-top: 8px;
+  background: var(--mint);
+}
 .md h4 {
   font-size: 16px;
 }
@@ -479,6 +495,9 @@ summary {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.md a:hover {
+  text-decoration-thickness: 2px;
+}
 .md code,
 .md pre {
   font: inherit;
@@ -487,7 +506,7 @@ summary {
 .table-wrap {
   overflow-x: auto;
 }
-/* Code is the one place with color: syntax colors, and a tint on inline code. */
+/* Code has GitHub's syntax colors, and a tint on inline code. */
 .md :not(pre) > code {
   padding: 0.1em 0.3em;
   background: var(--code-tint);
@@ -592,8 +611,8 @@ body.code-open {
   cursor: pointer;
 }
 .code-close:hover {
-  color: var(--paper);
-  background: var(--ink);
+  color: var(--on-mint);
+  background: var(--mint);
 }
 #code-title {
   margin-top: 10px;
@@ -642,12 +661,13 @@ body.code-open {
   color: var(--tok-comment);
   background: var(--paper);
 }
-.code-line.is-anchor,
-.code-line.is-anchor::before {
+.code-line.is-anchor {
   background: var(--code-tint);
 }
+/* The linked line's number is marked in mint, like the link that opened it. */
 .code-line.is-anchor::before {
-  color: var(--ink);
+  color: var(--on-mint);
+  background: var(--mint);
   font-weight: 700;
 }
 .code-more {
@@ -665,9 +685,10 @@ body.code-open {
 .code-more:hover {
   text-decoration: underline;
 }
+/* The link whose code is open stays marked in mint, like a highlighter, in either theme. */
 .md a[aria-expanded="true"] {
-  color: var(--paper);
-  background: var(--ink);
+  color: var(--on-mint);
+  background: var(--mint);
   text-decoration: none;
 }
 .md a[aria-expanded="true"] code {
