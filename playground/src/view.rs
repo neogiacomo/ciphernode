@@ -198,16 +198,14 @@ pub fn field_variant<'a>(printed: &'a str, field: &str) -> Option<&'a str> {
     Some(&rest[..end])
 }
 
-/// Whether a decryption's field, printed after its roster, holds something. The roster comes just
-/// before its key and ciphertext, and holds only addresses.
-fn printed_some(printed: &str, field: &str) -> bool {
+/// What a decryption prints for one of its fields after its roster, from the field's value on. The
+/// roster comes just before its key and ciphertext, and holds only addresses.
+fn printed_after<'a>(printed: &'a str, field: &str) -> Option<&'a str> {
     let after = printed
         .find("roster: ")
         .map_or(printed, |at| &printed[at..]);
     let pattern = format!(", {field}: ");
-    after
-        .find(&pattern)
-        .is_some_and(|at| !after[at + pattern.len()..].starts_with("None"))
+    after.find(&pattern).map(|at| &after[at + pattern.len()..])
 }
 
 pub fn e3_number(e3: &E3Id) -> u64 {
@@ -739,9 +737,11 @@ pub fn progress(node: &Node, e3: &E3Id) -> Option<Progress> {
             (None, "Combining", _) => at(5, "decryption", "9 · combining", false),
             (None, "Submitted", _) => at(5, "decryption", "9 · plaintext sent", false),
             // A member outside the roster has no key: it makes no share, and collects the others'.
+            // The chain's publication of the ciphertext comes first, and its bytes once fetched.
             (None, _, "Waiting") => match (
-                printed_some(&printed, "ciphertext"),
-                printed_some(&printed, "key"),
+                printed_after(&printed, "ciphertext")
+                    .is_some_and(|value| value.starts_with("Some(Ciphertext { blob: Some(")),
+                printed_after(&printed, "key").is_some_and(|value| !value.starts_with("None")),
             ) {
                 (false, _) => at(5, "decryption", "9 · waiting for the ciphertext", false),
                 (true, false) => at(5, "decryption", "9 · no key: collecting shares", false),

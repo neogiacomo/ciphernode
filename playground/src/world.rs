@@ -450,6 +450,19 @@ impl World {
     }
 
     /// The operators whose node still holds `e3`; a node that is down counts by its store.
+    /// Whether a node that is down has a log of the E3 still to read, which its start reads, as
+    /// `catch_up` does: every log after the last one it applied.
+    fn unread_while_down(&self, op: &Operator, e3: &E3Id) -> bool {
+        let applied = op
+            .stopped_as
+            .as_ref()
+            .and_then(|node| node.applied(CHAIN_ID));
+        op.engine.is_none()
+            && self.log.iter().any(|event| {
+                fact_e3(&event.fact) == Some(*e3) && applied.is_none_or(|last| event.at > last)
+            })
+    }
+
     pub fn holders(&self, e3: &E3Id) -> Vec<u64> {
         self.operators
             .iter()
@@ -547,12 +560,17 @@ impl World {
                     let request = self.contracts.requests.get(&id);
                     let over =
                         request.is_some_and(|r| matches!(r.stage, Stage::Complete | Stage::Failed));
-                    // A node that has yet to read the E3 from the chain holds it once it does.
+                    // A node that has yet to read the E3 from the chain holds it once it does: one
+                    // whose read is on its way, and one that is down, which reads it as it starts.
                     let unread = self.queue.values().any(|item| {
                         matches!(&item.what, What::Input { input, flight: Flight::Chain, .. }
                             if input_e3(input) == Some(id))
                     });
-                    over && !unread && self.holders(&id).is_empty()
+                    let down = self
+                        .operators
+                        .iter()
+                        .any(|op| self.unread_while_down(op, &id));
+                    over && !unread && !down && self.holders(&id).is_empty()
                 }
                 Until::Time { at } => self.next_due().is_none_or(|due| due > *at),
                 Until::Fact { e3 } => self.events[start..].iter().any(|event| {

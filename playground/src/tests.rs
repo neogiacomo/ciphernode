@@ -848,3 +848,56 @@ fn a_setup_names_each_link_once_and_holds_its_seed_exactly() {
     };
     assert!(seed.check().is_err());
 }
+
+#[test]
+fn an_e3_has_not_ended_while_a_node_that_is_down_has_yet_to_read_it() {
+    let mut world = world(Setup::default());
+    // Op 2 is down before the request lands, and takes no seat: it reads the request as it starts.
+    world
+        .make(Move::Down { operator: 2 })
+        .expect("op 2 goes down");
+    let ran = world.run(&Until::Ended { e3: 1 }).expect("a valid wait");
+    assert!(!ran.reached, "the E3 ended while op 2 had yet to read it");
+    assert_eq!(world.stage(1), Some(Stage::Complete));
+    world.make(Move::Up { operator: 2 }).expect("op 2 starts");
+    ended(&mut world);
+}
+
+#[test]
+fn a_member_outside_the_roster_collects_shares_once_it_has_the_ciphertext() {
+    let mut world = world(Setup::default());
+    stage(&mut world, "KeyPublished");
+    // Party 2 is outside the roster of two.
+    let outside = party(&world, 2);
+    let label = |world: &World| {
+        let state = world.state(0);
+        let op = state.operators.iter().find(|op| op.number == outside);
+        let e3 = op.and_then(|op| op.e3s.iter().find(|e3| e3.e3 == 1));
+        e3.and_then(|e3| e3.progress.as_ref())
+            .map(|p| p.label.clone())
+    };
+    let fetch = |world: &World| {
+        let state = world.state(0);
+        let flight = state
+            .flights
+            .iter()
+            .find(|f| f.kind == "ciphertext" && f.lane == outside);
+        flight.map(|flight| flight.id)
+    };
+    // Its node reads the ciphertext's publication, and fetches its bytes: they are on their way.
+    while fetch(&world).is_none() {
+        world.make(Move::Steps { count: 1 }).expect("a step");
+    }
+    let item = fetch(&world).expect("the fetch");
+    assert_eq!(
+        label(&world).as_deref(),
+        Some("9 · waiting for the ciphertext")
+    );
+    while world.state(0).flights.iter().any(|f| f.id == item) {
+        world.make(Move::Steps { count: 1 }).expect("a step");
+    }
+    assert_eq!(
+        label(&world).as_deref(),
+        Some("9 · no key: collecting shares")
+    );
+}
