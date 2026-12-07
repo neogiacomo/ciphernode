@@ -161,8 +161,8 @@ function book(link) {
   const [page, section, title] = Array.isArray(link) ? link : [link.page, link.section, link.title];
   const anchor = el("a", "book", title);
   anchor.href = `/explorer/#book/${page}/${section}`;
-  anchor.target = "_blank";
-  anchor.rel = "noopener";
+  // One tab for the book, which its scenario links can name this tab back from.
+  anchor.target = "e3-book";
   return anchor;
 }
 
@@ -1743,6 +1743,7 @@ async function until(until) {
 
 const SCENARIOS = [
   {
+    id: "quiet",
     title: "A quiet E3",
     text: "Four operators, a Minimum committee, nothing goes wrong. Step from the request to the plaintext.",
     run: async () => {
@@ -1751,6 +1752,7 @@ const SCENARIOS = [
     },
   },
   {
+    id: "aggregator-crash",
     title: "Crash the aggregator in the middle of the DKG",
     text: "Party 0 crashes while it deals its shares. Watch the replay, the catch-up and the outbox.",
     run: async () => {
@@ -1762,6 +1764,7 @@ const SCENARIOS = [
     },
   },
   {
+    id: "dealer-cheats",
     title: "A dealer cheats",
     text: "Party 1 deals shares whose C2a proof fails. The others accuse it, vote, and slash it out.",
     run: async () => {
@@ -1772,6 +1775,7 @@ const SCENARIOS = [
     },
   },
   {
+    id: "writer-stalls",
     title: "The key publisher's writer stalls",
     text: "Party 0 makes the key but cannot reach the chain. After its 40-minute budget, the next member publishes.",
     run: async () => {
@@ -1782,6 +1786,7 @@ const SCENARIOS = [
     },
   },
   {
+    id: "member-down",
     title: "A member is down through the DKG",
     text: "Party 2 goes down right after the committee is finalized. The roster forms without it.",
     run: async () => {
@@ -1792,6 +1797,7 @@ const SCENARIOS = [
     },
   },
   {
+    id: "network-split",
     title: "The network splits",
     text: "Party 2 is cut off from the others, but keeps running. Its messages never cross, and the roster forms without it.",
     run: async () => {
@@ -1802,6 +1808,7 @@ const SCENARIOS = [
     },
   },
   {
+    id: "operator-drains",
     title: "An operator drains",
     text: "op 4 takes no new E3 before the seed arrives, so it submits no ticket and another operator gets its seat.",
     run: async () => {
@@ -1811,6 +1818,7 @@ const SCENARIOS = [
     },
   },
   {
+    id: "slow-proofs",
     title: "Slow proofs",
     text: "Every job that makes a proof takes 2 to 10 minutes; checks take seconds. The DKG stretches over the window.",
     run: async () => {
@@ -1820,6 +1828,7 @@ const SCENARIOS = [
     },
   },
   {
+    id: "no-ciphertext",
     title: "The requester never computes",
     text: "The key is published but no ciphertext comes. The nodes mark the E3 failed in turns, settle it, and let it go.",
     run: async () => {
@@ -1828,6 +1837,7 @@ const SCENARIOS = [
     },
   },
   {
+    id: "lossy-micro",
     title: "A lossy network and a Micro committee",
     text: "Ten operators, N 9. A tenth of messages lost, a fifth twice, up to 3 s late. Re-sends make up for it.",
     run: async () => {
@@ -1837,6 +1847,7 @@ const SCENARIOS = [
     },
   },
   {
+    id: "small-committee",
     title: "A Small committee",
     text: "22 operators, N 19, H 14, T 9: the lottery leaves 3 out, 14 dealers make the key, and 10 shares decrypt. Thousands of deliveries: use Run to.",
     run: async () => {
@@ -1860,6 +1871,28 @@ function renderScenarios() {
     });
     menu.append(button);
   }
+}
+
+/// The book's "See it run" links start a scenario: `/#scenario/dealer-cheats`. This tab names
+/// itself, so that each of those links reuses it.
+function setUpLinks() {
+  window.name = "e3-playground";
+  window.addEventListener("hashchange", openLinkedScenario);
+  return openLinkedScenario();
+}
+
+async function openLinkedScenario() {
+  const id = location.hash.match(/^#scenario\/([\w-]+)$/)?.[1];
+  if (!id) return;
+  // The link goes first: a reload must not start the scenario again over the world it made.
+  history.replaceState(null, "", location.pathname + location.search);
+  const scenario = SCENARIOS.find((candidate) => candidate.id === id);
+  if (!scenario) return toast(`The playground has no scenario "${id}".`, true);
+  if (tourActive()) endTour();
+  $("invite").hidden = true;
+  closeMenus();
+  const message = await scenario.run();
+  if (message) toast(message);
 }
 
 // ---- Wiring the page ----------------------------------------------------------------------
@@ -2001,7 +2034,7 @@ function setUp() {
   setUpSettings();
   setUpTour();
   layout();
-  load();
+  load().then(setUpLinks);
 }
 
 document.addEventListener("DOMContentLoaded", setUp);
