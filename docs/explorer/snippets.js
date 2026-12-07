@@ -882,6 +882,11 @@ const snippets = {
     "anchor": 181,
     "text": "/// The fetch whose next blob can run, of the sender with the fewest reads running.\nfn next_fetch_to_read(&self) -> Option<u64> {\n    self.fetches\n        .iter()\n        .filter(|(_, fetch)| {\n            fetch.waiting.front().is_some_and(|(blob, peer_index)| {\n                let peer = fetch.peers[*peer_index];\n                self.active_bytes.saturating_add(blob.len) <= MAX_ACTIVE_BYTES\n                    && self.per_peer.get(&peer).copied().unwrap_or_default()\n                        < MAX_ACTIVE_PER_PEER\n            })\n        })\n        .min_by_key(|(number, fetch)| {\n            let running = self.per_sender.get(&fetch.sender).copied();\n            (running.unwrap_or_default(), **number)\n        })\n        .map(|(number, _)| *number)\n}"
   },
+  "crates/ciphernode/p2p/src/fetcher.rs#L238": {
+    "start": 237,
+    "anchor": 238,
+    "text": "/// The read's peer could not give the blob: the next one gets its turn, or the fetch ends.\npub(crate) fn failed(&mut self, ticket: u64) {\n    let Some(running) = self.release(ticket) else {\n        return;\n    };\n    let Some(fetch) = self.fetches.get_mut(&running.fetch) else {\n        return;\n    };\n    let next = running.peer_index + 1;\n    if next < fetch.peers.len() {\n        fetch.waiting.push_front((running.blob, next));\n    } else {\n        self.finish(running.fetch, Err(NetworkError::Unavailable));\n    }\n}"
+  },
   "crates/ciphernode/p2p/src/inbound_ip_limits.rs#L39": {
     "start": 37,
     "anchor": 39,
@@ -951,6 +956,11 @@ const snippets = {
     "start": 82,
     "anchor": 83,
     "text": "/// Public only because the swarm's behaviour, which holds it, needs it to be.\npub struct PeerBook {\n    me: PeerId,\n    configured: Vec<Configured>,\n    /// Whether the operator has been told about the configured peers that are away.\n    outage_reported: bool,\n    /// Each connected peer's connections and the addresses they use.\n    connections: HashMap<PeerId, HashMap<ConnectionId, Multiaddr>>,\n    /// Peers that have not identified, with their limit.\n    awaiting_identify: HashMap<PeerId, Instant>,\n    /// Bootstrap peers, which take no part in messages.\n    no_messages: HashSet<PeerId>,\n    rejected: HashMap<PeerId, Instant>,\n    missing_since: HashMap<PeerId, Instant>,\n    /// The peers disconnected for not subscribing: such disconnects in a row, and when the node\n    /// may dial each again.\n    backoff: HashMap<PeerId, (u32, Instant)>,\n}"
+  },
+  "crates/ciphernode/p2p/src/peers.rs#L326": {
+    "start": 324,
+    "anchor": 326,
+    "text": "/// The connected peers that take part in messages and stayed without a subscription for the\n/// grace period.\npub(crate) fn unsubscribed(\n    &mut self,\n    subscribed: &HashSet<PeerId>,\n    now: Instant,\n) -> Vec<PeerId> {\n    self.backoff.retain(|peer, (_, redial)| {\n        !subscribed.contains(peer) && now < *redial + MAX_SUBSCRIPTION_BACKOFF\n    });\n    let expected: HashSet<PeerId> = self\n        .connections\n        .keys()\n        .filter(|peer| {\n            !self.no_messages.contains(*peer) && !self.awaiting_identify.contains_key(*peer)\n        })\n        .copied()\n        .collect();\n    self.missing_since\n        .retain(|peer, _| expected.contains(peer) && !subscribed.contains(peer));\n    for peer in expected.difference(subscribed) {\n        self.missing_since.entry(*peer).or_insert(now);\n    }\n    self.missing_since\n        .iter()\n        .filter(|(_, since)| now.saturating_duration_since(**since) >= SUBSCRIPTION_GRACE)\n        .map(|(peer, _)| *peer)\n        .collect()\n}"
   },
   "crates/ciphernode/p2p/src/protocols.rs#L30": {
     "start": 30,
@@ -1649,6 +1659,11 @@ const snippets = {
     "start": 308,
     "anchor": 309,
     "text": "/// Whether `node` uses this message: a share message only reaches its recipient's DKG.\npub fn is_for(&self, node: Address) -> bool {\n    match &self.body {\n        Body::Dkg(DkgMessage::Shares(shares)) => shares.recipient == node,\n        _ => true,\n    }\n}"
+  },
+  "crates/protocol/src/node.rs#L326": {
+    "start": 325,
+    "anchor": 326,
+    "text": "/// The same for every copy and re-send of the message.\npub fn id(&self) -> B256 {\n    keccak256(bincode::serialize(self).expect(\"a peer message encodes\"))\n}"
   },
   "crates/protocol/src/node.rs#L342": {
     "start": 339,

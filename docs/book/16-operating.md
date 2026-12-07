@@ -136,8 +136,9 @@ every window, whatever the policy ([`refresh_each_window`], D25).
 
 In the playground:
 
-- [An operator drains](http://127.0.0.1:4747/#scenario/operator-drains): operator 4 drains before
-  the seed arrives, so it submits no ticket and another operator gets its seat.
+- [An operator drains](https://theinterfold.github.io/ciphernode/playground/#scenario/operator-drains):
+  operator 4 drains before the seed arrives, so it submits no ticket and another operator gets its
+  seat.
 
 In the tests:
 

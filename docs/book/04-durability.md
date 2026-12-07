@@ -104,7 +104,7 @@ crashes; it does not promise exactly one external action.
 
 In the playground:
 
-- [Crash the aggregator in the middle of the DKG](http://127.0.0.1:4747/#scenario/aggregator-crash):
+- [Crash the aggregator in the middle of the DKG](https://theinterfold.github.io/ciphernode/playground/#scenario/aggregator-crash):
   party 0 crashes while it deals its shares. It replays its journal, catches up with the chain, and
   runs the effects of its outbox again.
 

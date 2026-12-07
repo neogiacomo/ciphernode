@@ -49,10 +49,11 @@ Three calls can be made by many nodes, and one transaction is enough ([`Duty`]):
 
 Before a committee exists there are no party IDs, so the place is the node's position among the
 operators eligible for the request, in address order ([`request_slot`]). The nodes take turns
-([`turn`], D24):
+([`turn`], D24), counted from the ticket deadline for `Finalize`, from the stage's deadline for
+`MarkFailed`, and from the failure time for `Settle` ([`E3::owed`]):
 
 ```text
-turn = deadline + 1 s + 30 s × place          places past the 20th share the 20th turn
+turn = start + 1 s + 30 s × place          places past the 20th share the 20th turn
 ```
 
 Before a node sends, its chain writer checks the chain (chapter 13): if another node's call has
@@ -120,9 +121,9 @@ because its chunks are sent after the chain logs it.
 
 In the playground:
 
-- [The requester never computes](http://127.0.0.1:4747/#scenario/no-ciphertext): the key is
-  published but no ciphertext comes. The nodes mark the E3 failed in turns, settle it, and let it
-  go.
+- [The requester never computes](https://theinterfold.github.io/ciphernode/playground/#scenario/no-ciphertext):
+  the key is published but no ciphertext comes. The nodes mark the E3 failed in turns, settle it,
+  and let it go.
 
 In the tests:
 

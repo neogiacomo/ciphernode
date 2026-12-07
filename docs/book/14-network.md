@@ -100,10 +100,12 @@ they read.
 
 One owner, the [`PeerBook`], decides whom to dial (D46). It dials configured peers until they
 connect, less often the longer they stay away, and with jitter, so that nodes restarted together do
-not dial together. A peer that does not identify on this network within 30 seconds is dropped. One
-that stays connected for 30 seconds without subscribing to the topic is disconnected, and dialed
-less and less often. Peers that identify on this network can enter Kademlia's routing table, whose
-lookups help members reach a publisher, often the only peer with a recipient's encrypted shares.
+not dial together. A peer that does not identify on this network within 30 seconds is dropped. A
+peer that takes part in messages must subscribe to the topic: one that stays connected for 30
+seconds without subscribing is disconnected, and dialed less and less often
+([`PeerBook::unsubscribed`]). A bootstrap peer takes no part in messages and owes no subscription.
+Peers that identify on this network can enter Kademlia's routing table, whose lookups help members
+reach a publisher, often the only peer with a recipient's encrypted shares.
 
 Inbound connections are capped per IPv4 address or IPv6 /56 prefix ([`InboundIpLimits`]), and a
 transport guard below DNS refuses dials that would reach this node itself ([`DialGuard`]). The
@@ -124,8 +126,8 @@ lookups, does not subscribe to the topic, offers no blobs, and needs no chain an
 
 The playground models the network instead of running this adapter: each gossip message goes to every
 peer, with the delays, losses and splits you choose. In
-[The network splits](http://127.0.0.1:4747/#scenario/network-split), party 2 keeps running on the
-far side of a split, and its messages never cross.
+[The network splits](https://theinterfold.github.io/ciphernode/playground/#scenario/network-split),
+party 2 keeps running on the far side of a split, and its messages never cross.
 
 These tests start real nodes in one process, connected over loopback QUIC:
 
@@ -162,6 +164,7 @@ Previous: [13. The chain adapter](13-chain.md) · [Contents](README.md) · Next:
 [`Serving`]: ../../crates/ciphernode/p2p/src/serving.rs#L43
 [`Serving::next_turn`]: ../../crates/ciphernode/p2p/src/serving.rs#L75
 [`PeerBook`]: ../../crates/ciphernode/p2p/src/peers.rs#L83
+[`PeerBook::unsubscribed`]: ../../crates/ciphernode/p2p/src/peers.rs#L326
 [`DialGuard`]: ../../crates/ciphernode/p2p/src/transport.rs#L86
 [`InboundIpLimits`]: ../../crates/ciphernode/p2p/src/inbound_ip_limits.rs#L97
 [`deployment`]: ../../crates/ciphernode/node/src/launch.rs#L266

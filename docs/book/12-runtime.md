@@ -82,7 +82,8 @@ chain reader has read every confirmed block and sends [`Event::CaughtUp`]. Then,
 
 1. **It checks that it read the whole registry** (D59). Operators come only from logs, so the reader
    also reads the registry's operator count at the same block. If the counts differ, the node stops
-   and says how to repair it.
+   and says how to repair it. If the journal is already past that block, as behind an RPC node that
+   lags, the counts cannot be compared, and the node skips the check until its next start.
 2. **It runs the recovered effects the machine still owes**, and acknowledges the others (D54).
 3. **It lifts an old drain setting**, if this start did not ask to drain.
 4. **It starts the nonce keeper**, which frees transactions that no call drives any more (chapter
@@ -114,7 +115,7 @@ next start runs those still owed after its catch-up.
 
 In the playground:
 
-- [Crash the aggregator in the middle of the DKG](http://127.0.0.1:4747/#scenario/aggregator-crash):
+- [Crash the aggregator in the middle of the DKG](https://theinterfold.github.io/ciphernode/playground/#scenario/aggregator-crash):
   after the restart, the recovered work waits for the chain to catch up.
 
 In the tests:

@@ -64,8 +64,14 @@ Before it ranks, it asks the bonding registry which operators are eligible at `t
 admission cooldowns, pauses and credential windows live only in the contract. That is the
 [`EligibilityRead`] effect, and the selection waits in `Reading`. The read has 20 seconds and must
 end 20 seconds before the ticket deadline ([`ELIGIBILITY_READ`], [`TICKET_RESERVE`]). Without an
-answer, the node ranks every eligible operator with no shortlist and lets the contract reject the
-others, so a slow RPC node does not stop it from submitting.
+answer, or without time for the read, the node ranks every eligible operator with no shortlist and
+lets the contract reject the others, so a slow RPC node does not stop it from submitting.
+
+The answer alone does not make a shortlist. If the node's registry has no bond owner at `t − 1` for
+an operator the answer confirms, the node ranks every confirmed operator ([`candidates`]). And when
+this node's own activity or listing changes, or its drain is lifted, it ranks again without asking
+for a shortlist ([`Node::rank_open`]), since the others ranked without it. With no shortlist, a node
+that the shortlist would leave out submits too, and the contract decides.
 
 ### After the ticket deadline
 
@@ -92,10 +98,10 @@ node ranks again in the requests still open.
 
 In the playground:
 
-- [A quiet E3](http://127.0.0.1:4747/#scenario/quiet): the seed, each node's ticket, and the
-  committee they make. Appendix E lists the same ticket order.
-- [An operator drains](http://127.0.0.1:4747/#scenario/operator-drains): operator 4 submits no
-  ticket, and another operator takes its seat.
+- [A quiet E3](https://theinterfold.github.io/ciphernode/playground/#scenario/quiet): the seed, each
+  node's ticket, and the committee they make. Appendix E lists the same ticket order.
+- [An operator drains](https://theinterfold.github.io/ciphernode/playground/#scenario/operator-drains):
+  operator 4 submits no ticket, and another operator takes its seat.
 
 In the tests:
 

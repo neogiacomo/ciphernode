@@ -62,8 +62,9 @@ the roster can form well before either, as in [Appendix E](appendix-e-one-e3.md)
 
 The node keeps the first signed key of every other member and has a job check each one. Key
 collection closes as soon as every non-expelled member's key is valid
-([`Dkg::close_keys_if_all_in`]). At the key cutoff it closes anyway if at least H keys are valid,
-this node's own among them; with fewer, the DKG fails here ([`Dkg::close_keys_at_cutoff`]).
+([`Dkg::close_keys_if_all_in`]). At the key cutoff it closes anyway if at least H non-expelled
+members' keys are valid, this node's own among them; with fewer, the DKG fails here
+([`Dkg::close_keys_at_cutoff`]).
 
 #### 2. Shares
 
@@ -160,8 +161,8 @@ that every node will read, so every rule may use it ([`Dkg::expel`]): the DKG st
 member, and no roster may hold it. **Convicted** is this node's own count of H votes against a
 member (chapter 10), which nodes reach at different times. It only moves work away from the member
 ([`Dkg::convict`], D31): the member aggregates no more, and this node proposes no roster with it
-(D48). A roster this node receives is still judged by the Ready-report checks alone, so nodes that
-counted different votes can accept the same roster.
+(D48). This node's convictions do not disqualify a roster it receives, so nodes that counted
+different votes can accept the same roster.
 
 ## Read the code
 
@@ -175,16 +176,16 @@ counted different votes can accept the same roster.
 
 In the playground:
 
-- [A quiet E3](http://127.0.0.1:4747/#scenario/quiet): the eight steps, from the finalized committee
-  to the published key.
-- [A member is down through the DKG](http://127.0.0.1:4747/#scenario/member-down): the roster forms
-  without it.
-- [The key publisher's writer stalls](http://127.0.0.1:4747/#scenario/writer-stalls): its call stays
-  in its outbox, and another member publishes the key.
-- [Slow proofs](http://127.0.0.1:4747/#scenario/slow-proofs): proofs take minutes, and the DKG
-  stretches over its window.
-- [A Small committee](http://127.0.0.1:4747/#scenario/small-committee): 19 members, a roster of 14
-  dealers.
+- [A quiet E3](https://theinterfold.github.io/ciphernode/playground/#scenario/quiet): the eight
+  steps, from the finalized committee to the published key.
+- [A member is down through the DKG](https://theinterfold.github.io/ciphernode/playground/#scenario/member-down):
+  the roster forms without it.
+- [The key publisher's writer stalls](https://theinterfold.github.io/ciphernode/playground/#scenario/writer-stalls):
+  its call stays in its outbox, and another member publishes the key.
+- [Slow proofs](https://theinterfold.github.io/ciphernode/playground/#scenario/slow-proofs): proofs
+  take minutes, and the DKG stretches over its window.
+- [A Small committee](https://theinterfold.github.io/ciphernode/playground/#scenario/small-committee):
+  19 members, a roster of 14 dealers.
 
 In the tests:
 

@@ -95,7 +95,7 @@ nodes, each following the rules, get somewhere together.
   node may crash and restart from its store. A peer message is delayed, may arrive twice, and may
   never arrive. The shared scenario uses a 10% crash chance at each crash point, 10% loss and 20%
   duplicates among delivered gossip messages, and one node that reads the chain 30 seconds late
-  ([`FAULTS`], [`committee_with`]).
+  ([`tests::FAULTS`], [`committee_with`]).
 - **Simulated contracts** ([`Sim::submit`]). The model ranks tickets, takes the first key and
   plaintext, and handles failure and settlement. It models a slash as expulsion at T votes; the
   protocol waits for H, and the pinned contracts also require H and apply the configured policy
@@ -126,7 +126,8 @@ The [playground](../../playground/README.md) runs the same machine and engine fo
 with the simulator's mock jobs and its own model of the contracts and the network. Where the
 simulator draws faults at random, the playground takes one delivery at a time, records what caused
 each, and lets you choose the faults. A test checks that in its default world the aggregator's steps
-match [Appendix E](appendix-e-one-e3.md), second for second, up to the key's publication.
+match [Appendix E](appendix-e-one-e3.md), second for second, up to the key's publication, but for
+the two Shares addressed to other parties, which its network does not deliver.
 
 ### Beyond the workspace
 
@@ -146,8 +147,8 @@ the recovered plaintext and blob cleanup. It is not part of the workspace's test
 ## See it run
 
 In the playground,
-[A lossy network and a Micro committee](http://127.0.0.1:4747/#scenario/lossy-micro) loses a tenth
-of the messages and delivers a fifth twice, as the simulator's faults do.
+[A lossy network and a Micro committee](https://theinterfold.github.io/ciphernode/playground/#scenario/lossy-micro)
+loses a tenth of the messages and delivers a fifth twice, as the simulator's faults do.
 
 The tests:
 
@@ -161,8 +162,8 @@ cargo test -p e3-playground       # the playground's world
 The build needs `protoc`, and the wallet's tests need Foundry's `anvil` on the path. CI runs
 `cargo fmt --check`, `cargo clippy` with warnings as errors, and the tests
 ([`ci.yml`](../../.github/workflows/ci.yml)). It also runs `docs/explorer/generate.py --check`,
-which fails when a link in this book no longer names the code, section or playground scenario it
-points at, or when the explorer's copy of that code is out of date.
+which fails when a link in this book no longer names the code, page, section or playground scenario
+it points at, or when the explorer's copy of that code is out of date.
 
 ---
 
@@ -199,7 +200,7 @@ Previous: [16. Starting, stopping, operating](16-operating.md) · [Contents](REA
 [`Sim::submit`]: ../../crates/testing/sim/src/lib.rs#L370
 [`MockJobs`]: ../../crates/testing/sim/src/jobs.rs#L32
 [`RealJobs`]: ../../crates/testing/sim/src/real_jobs.rs#L18
-[`FAULTS`]: ../../crates/testing/sim/src/tests/mod.rs#L24
+[`tests::FAULTS`]: ../../crates/testing/sim/src/tests/mod.rs#L24
 [`committee_with`]: ../../crates/testing/sim/src/tests/mod.rs#L39
 [`members_that_accept_a_roster_accept_the_same_one`]: ../../crates/testing/sim/src/tests/dkg.rs#L73
 [`no_member_sends_two_different_keys_or_shares`]: ../../crates/testing/sim/src/tests/dkg.rs#L167

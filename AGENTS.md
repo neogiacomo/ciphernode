@@ -19,8 +19,11 @@ A code change is done when everything that explains the code agrees with it:
 
 Then run `python3 docs/explorer/generate.py`. It refreshes the explorer's crate graph, its copy of
 the book, and the code the book shows beside its links. It fails and lists each book link whose line
-no longer names its symbol, or whose playground scenario (`#scenario/<id>`, defined in
-`playground/web/app.js`) no longer exists. It also lists each link to a section of the book that the
-book no longer has: from the playground (`link(...)` in `playground/src/view.rs`, `BOOK` in
+no longer names its symbol or is not in its file, or whose playground scenario (`#scenario/<id>`,
+defined in `playground/web/app.js`) no longer exists. Scenario links go to the published playground,
+`https://theinterfold.github.io/ciphernode/playground/`, which the explorer swaps for the one beside
+it. It also lists each link to a page or a section of the book that the book no longer has: from the
+book itself, from the playground (`link(...)` in `playground/src/view.rs`, `BOOK` in
 `playground/web/app.js`) and from `guide.js`. So a reworded heading needs its links updated with it.
-CI runs it with `--check`.
+And it lists two reference labels on one page that differ only in case, which Markdown takes for
+one. CI runs it with `--check`.

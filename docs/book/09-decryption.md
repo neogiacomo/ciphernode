@@ -127,8 +127,9 @@ message (chapter 7, D19), and the plaintext leaves as an ordinary `Submit` (chap
 
 In the playground:
 
-- [A quiet E3](http://127.0.0.1:4747/#scenario/quiet): **Run to** "has its ciphertext", then step
-  through the decryption shares to the published plaintext. Appendix E traces the same run.
+- [A quiet E3](https://theinterfold.github.io/ciphernode/playground/#scenario/quiet): **Run to**
+  "has its ciphertext", then step through the decryption shares to the published plaintext. Appendix
+  E traces the same run.
 
 In the tests:
 

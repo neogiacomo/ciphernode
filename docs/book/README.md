@@ -89,8 +89,10 @@ comments, and the book is a map to them, not a replacement.
 - **Links into the code** look like [`Node::step`] and go to the line where that name is defined. CI
   checks that each line still names it (chapter 17).
 - **Links into the playground** look like
-  [A dealer cheats](http://127.0.0.1:4747/#scenario/dealer-cheats). Each sets up one scenario and
-  pauses. Start the playground first: `cargo run -p e3-playground`.
+  [A dealer cheats](https://theinterfold.github.io/ciphernode/playground/#scenario/dealer-cheats).
+  Each opens the playground published with this book, which runs in the browser, sets up one
+  scenario and pauses. In the explorer that a local playground serves (`cargo run -p e3-playground`,
+  then its `/explorer/`), they open that playground instead.
 - **`D44`** means decision 44 of the decision log. Appendix A lists them all.
 - **N, H and T** are a committee's size, its roster's size and its threshold.
 - **"The chain"** in a protocol chapter means the confirmed logs this node has read, in order,
