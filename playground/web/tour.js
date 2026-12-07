@@ -53,7 +53,7 @@ const DASHBOARD_TOUR = [
     target: "#clock",
     title: "The console",
     text: [
-      "The console at the bottom drives the world. Its display shows the virtual time, and what Step delivers next.",
+      "The console at the bottom drives the world. Its screen shows the virtual time, how much is in flight, and what Step delivers next. Its keys come in three groups: Deliver, View and World.",
       "Time here is virtual. It jumps to whatever is due next, so an hour-long window can pass in one delivery.",
     ],
   },
@@ -130,7 +130,7 @@ const DASHBOARD_TOUR = [
     target: ".focus",
     title: "The focused E3",
     text: [
-      "The console's second row follows one E3 through its stages on chain. Request more with + E3 in the chain's lane, and pick which one the page follows here.",
+      "View picks the E3 the page follows, and shows the stage it is at on chain: click the stage for its timeline. Request more E3s with + E3 in the chain's lane.",
     ],
   },
   {

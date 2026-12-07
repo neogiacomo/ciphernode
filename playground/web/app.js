@@ -937,6 +937,15 @@ function trackBar(names, { from = 0, to = from, failed = false, done = false, of
   return bar;
 }
 
+/// An E3's five stages on chain as a track: those it reached done, a failed one in red.
+function stageBar(request) {
+  const reached = new Map(request.stages);
+  const last = STAGES.reduce((at, stage, index) => (reached.has(stage) ? index : at), 0);
+  return request.stage === "Failed"
+    ? trackBar(STAGES, { from: last + 1, to: last + 1, failed: true })
+    : trackBar(STAGES, { from: last, done: request.stage === "Complete" });
+}
+
 function chainCard(selected) {
   const card = el("div", selected ? "card chain-card selected" : "card chain-card");
   const head = el("div", "node-head");
@@ -951,13 +960,10 @@ function chainCard(selected) {
     card.append(el("div", "node-role", "no E3 yet"), trackBar(STAGES, { off: true }));
     return card;
   }
-  const reached = new Map(focused.stages);
-  const failed = focused.stage === "Failed";
-  const last = STAGES.reduce((at, stage, index) => (reached.has(stage) ? index : at), 0);
-  const stages = failed
-    ? trackBar(STAGES, { from: last + 1, to: last + 1, failed: true })
-    : trackBar(STAGES, { from: last, done: focused.stage === "Complete" });
-  card.append(el("div", "node-role", `E3 ${focused.e3} · ${STAGE_NAMES[focused.stage]}`), stages);
+  card.append(
+    el("div", "node-role", `E3 ${focused.e3} · ${STAGE_NAMES[focused.stage]}`),
+    stageBar(focused),
+  );
   const over = ["Complete", "Failed"].includes(focused.stage);
   const note = over
     ? `${focused.holders.length || "no"} node${focused.holders.length === 1 ? "" : "s"} still hold it`
@@ -1192,6 +1198,8 @@ const ICONS = {
   pause: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="2.5" width="3" height="11" fill="currentColor"/><rect x="9.5" y="2.5" width="3" height="11" fill="currentColor"/></svg>',
   run: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3v10L8 8zM8 3v10l6.5-5z" fill="currentColor"/></svg>',
   restart: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8a4.8 4.8 0 1 0 1.5-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M4.4 1.6v3.2h3.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  scenarios: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h8M2 7.5h8M2 11.5h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M9.5 9.5v5l4.5-2.5z" fill="currentColor"/></svg>',
+  settings: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.4"/><circle cx="5" cy="4" r="2" fill="currentColor"/><circle cx="10.5" cy="8" r="2" fill="currentColor"/><circle cx="6.5" cy="12" r="2" fill="currentColor"/></svg>',
 };
 
 /// Enables a control or not. A disabled one says why in its tooltip.
@@ -1232,8 +1240,9 @@ function renderControls() {
   const first = store.flights[0];
   const next = $("next");
   if (!waiting) {
+    // The screen is narrow: what and where, and when; the band and the tooltip say who sent it.
     next.textContent = first
-      ? `${flightText(first)} → ${operatorName(first.lane)} · at ${fmt(first.due)}`
+      ? `${FLIGHT_ICON[first.kind] ?? "·"} ${first.name} → ${operatorName(first.lane)} at ${fmt(first.due)}`
       : "nothing in flight";
   }
   next.title = first ? `Step delivers this next: ${first.detail}` : "";
@@ -1270,9 +1279,7 @@ function renderControls() {
   $("follow").title = prefs.view.track
     ? "On: the board scrolls to each delivery, and its node's card flashes (F)"
     : "Off: the board stays where you put it (F)";
-  for (const button of $("speed").querySelectorAll("button")) {
-    button.setAttribute("aria-pressed", String(Number(button.value) === view.speed));
-  }
+  $("speed").value = String(view.speed);
   able(
     $("restart"),
     !waiting,
@@ -1282,7 +1289,7 @@ function renderControls() {
 
   const focus = $("focus");
   const options = store.chain.map((request) => {
-    const option = el("option", null, `${request.e3} · ${request.size}`);
+    const option = el("option", null, `E3 ${request.e3} · ${request.size}`);
     option.value = request.e3;
     return option;
   });
@@ -1292,35 +1299,32 @@ function renderControls() {
     focus,
     store.chain.length > 1,
     store.chain.length ? "The only E3 so far: request another with + E3 in the chain's lane" : "No E3 yet",
-    "The E3 the stage strip, the lane order and the cards follow",
+    "The E3 the stage, the lane order and the cards follow",
   );
   renderStrip();
 }
 
+/// The focused E3's stage in the console: its track, and the stage it is at. A click opens its
+/// timeline in the inspector.
 function renderStrip() {
   const strip = $("strip");
   const request = focusRequest();
-  if (!request) return strip.replaceChildren(el("span", "stage", "No E3 yet"));
+  if (!request) {
+    strip.replaceChildren(trackBar(STAGES, { off: true }), el("span", null, "no E3 yet"));
+    able(strip, false, "No E3 yet", "");
+    return;
+  }
   const reached = new Map(request.stages);
   const failed = request.stage === "Failed";
+  const now = el("b", failed ? "failed" : null, STAGE_NAMES[request.stage]);
+  strip.replaceChildren(stageBar(request), now);
   const stages = failed ? [...STAGES.filter((stage) => reached.has(stage)), "Failed"] : STAGES;
-  strip.replaceChildren(
-    ...stages.map((stage) => {
-      const at = reached.get(stage);
-      const node = el("span", "stage");
-      if (at !== undefined) node.classList.add("done");
-      if (stage === request.stage) node.classList.add(failed ? "failed" : "now");
-      node.append(
-        el("b", null, STAGE_NAMES[stage]),
-        el("span", null, at !== undefined ? fmt(at) : "—"),
-      );
-      node.title =
-        stage === "Failed" && request.failed
-          ? `Failed: ${request.failed}`
-          : `${stage}${at !== undefined ? ` at ${at}` : ""}`;
-      return node;
-    }),
-  );
+  const lines = stages.map((stage) => {
+    const at = reached.get(stage);
+    return `${STAGE_NAMES[stage]}: ${at !== undefined ? `at ${fmt(at)}` : "not yet"}`;
+  });
+  if (failed && request.failed) lines.push(`(${request.failed})`);
+  able(strip, true, "", `E3 ${request.e3} on chain\n${lines.join("\n")}\n\nClick for its timeline`);
 }
 
 function stopPlaying() {
@@ -1368,7 +1372,8 @@ async function startOver() {
   const key = $("restart");
   if (store.now > 1 && !key.classList.contains("armed")) {
     key.classList.add("armed");
-    $("restart-label").textContent = "Sure? Click again";
+    $("restart-label").textContent = "Sure?";
+    key.title = "Click again to start over: the world you have is lost";
     clearTimeout(view.disarm);
     view.disarm = setTimeout(disarm, 3000);
     return;
@@ -1386,6 +1391,7 @@ function disarm() {
   clearTimeout(view.disarm);
   $("restart").classList.remove("armed");
   $("restart-label").textContent = "Start over";
+  renderControls();
 }
 
 async function runTo(spec) {
@@ -1828,13 +1834,12 @@ function setUp() {
   $("restart").addEventListener("click", startOver);
   $("follow").addEventListener("click", toggleFollow);
   view.speed = prefs.view.speed ?? 2;
-  $("speed").addEventListener("click", (event) => {
-    if (!event.target.value) return;
+  $("speed").addEventListener("change", (event) => {
     view.speed = Number(event.target.value);
     prefs.view.speed = view.speed;
     savePrefs();
-    renderControls();
   });
+  $("strip").addEventListener("click", () => showTab("e3"));
   $("focus").addEventListener("change", (event) => {
     view.focus = Number(event.target.value);
     layout();
