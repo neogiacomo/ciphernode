@@ -23,11 +23,18 @@ ROOT = Path(__file__).resolve().parent.parent
 EXPLORER = ROOT / "docs/explorer"
 PLAYGROUND = ROOT / "playground"
 
+# What the build puts in the site's own page, to know its output again: the build deletes only a
+# directory that holds it.
+MARK = '<meta name="generator" content="ciphernode docs/site.py" />'
+# Where the site goes by default: an output folder of this repository's build.
+DEFAULT_OUT = ROOT / "target/site"
+
 # The site's own address opens the explorer, where the book starts.
-HOME = """<!doctype html>
+HOME = f"""<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    {MARK}
     <title>Ciphernode v2</title>
     <meta http-equiv="refresh" content="0; url=explorer/" />
     <link rel="icon" type="image/svg+xml" href="explorer/favicon.svg" />
@@ -59,7 +66,8 @@ def clear(out):
         return
     if not out.is_dir():
         raise SystemExit(f"{out} is a file: name a directory for the site")
-    if out == ROOT or out in ROOT.parents or not (built(out) or not any(out.iterdir())):
+    owned = out == DEFAULT_OUT or built(out) or not any(out.iterdir())
+    if out == ROOT or out in ROOT.parents or not owned:
         raise SystemExit(
             f"{out} holds something other than an earlier build of the site, and the build would "
             "delete it: name a new directory, an empty one, or one it built"
@@ -68,9 +76,9 @@ def clear(out):
 
 
 def built(out):
-    """Whether a directory holds a build of the site, by the page the site opens on."""
+    """Whether a directory holds a build of the site: its own page carries the build's mark."""
     home = out / "index.html"
-    return home.is_file() and 'url=explorer/"' in home.read_text(encoding="utf-8", errors="replace")
+    return home.is_file() and MARK in home.read_text(encoding="utf-8", errors="replace")
 
 
 def mark(page, old, new):
@@ -85,7 +93,7 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--out", type=Path, default=ROOT / "target/site", help="where the site goes")
+    parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="where the site goes")
     out = parser.parse_args().out.resolve()
     clear(out)
     # The site's own page first, which marks the directory as a build, finished or not.
