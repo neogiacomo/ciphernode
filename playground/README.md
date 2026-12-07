@@ -170,6 +170,5 @@ cargo test -p e3-playground
 ## Safety
 
 The server listens only on `127.0.0.1`. It answers only requests addressed to its own host and port.
-It takes commands only as JSON. A browser names the page a request comes from in its `Origin`
-header, and the server refuses commands from any other page. A request without that header comes
-from a program on this machine, such as `curl`, not from a page, and the server takes it.
+It takes commands only as JSON, and refuses a command whose `Origin` header names another origin
+than its own. It takes a command without that header, as a program such as `curl` sends it.

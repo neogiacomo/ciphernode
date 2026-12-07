@@ -28,6 +28,24 @@ PLAYGROUND = ROOT / "playground"
 MARK = '<meta name="generator" content="ciphernode docs/site.py" />'
 # Where the site goes by default: an output folder of this repository's build.
 DEFAULT_OUT = ROOT / "target/site"
+# The page that builds from before the mark wrote, which a cache of target/ can still hold. A build
+# of then is known by it, to the byte.
+UNMARKED_HOME = """<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Ciphernode v2</title>
+    <meta http-equiv="refresh" content="0; url=explorer/" />
+    <link rel="icon" type="image/svg+xml" href="explorer/favicon.svg" />
+  </head>
+  <body>
+    <p>
+      <a href="explorer/">The Ciphernode v2 book and architecture explorer</a> ·
+      <a href="playground/">The playground</a>
+    </p>
+  </body>
+</html>
+"""
 
 # The site's own address opens the explorer, where the book starts.
 HOME = f"""<!doctype html>
@@ -66,7 +84,7 @@ def clear(out):
         return
     if not out.is_dir():
         raise SystemExit(f"{out} is a file: name a directory for the site")
-    owned = out == DEFAULT_OUT or built(out) or not any(out.iterdir())
+    owned = built(out) or not any(out.iterdir())
     if out == ROOT or out in ROOT.parents or not owned:
         raise SystemExit(
             f"{out} holds something other than an earlier build of the site, and the build would "
@@ -76,9 +94,13 @@ def clear(out):
 
 
 def built(out):
-    """Whether a directory holds a build of the site: its own page carries the build's mark."""
+    """Whether a directory holds a build of the site: its own page carries the build's mark, or is
+    the page of a build from before the mark."""
     home = out / "index.html"
-    return home.is_file() and MARK in home.read_text(encoding="utf-8", errors="replace")
+    if not home.is_file():
+        return False
+    text = home.read_text(encoding="utf-8", errors="replace")
+    return MARK in text or text == UNMARKED_HOME
 
 
 def mark(page, old, new):

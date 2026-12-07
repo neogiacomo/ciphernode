@@ -10,8 +10,8 @@
 //!
 //! Only this machine can connect. A web page elsewhere could still make the browser send requests
 //! here, so the server answers only requests addressed to its own host and port, and takes
-//! commands only as JSON, and from a browser only from its own page's origin. A request without
-//! an `Origin` header comes from a program on this machine, not a page.
+//! commands only as JSON. It refuses a command whose `Origin` header names another origin than its
+//! own, and takes one without the header, as a program such as `curl` sends it.
 
 use crate::{
     api::{self, Answer},
