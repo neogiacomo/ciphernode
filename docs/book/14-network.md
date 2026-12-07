@@ -169,10 +169,10 @@ Previous: [13. The chain adapter](13-chain.md) · [Contents](README.md) · Next:
 [`Admission`]: ../../crates/protocol/src/node.rs#L741
 [`a_broadcast_reaches_every_peer_and_its_blobs_come_on_request`]:
   ../../crates/ciphernode/p2p/src/driver/tests.rs#L280
-[`an_old_or_future_copy_is_not_delivered`]: ../../crates/ciphernode/p2p/src/driver/tests.rs#L350
+[`an_old_or_future_copy_is_not_delivered`]: ../../crates/ciphernode/p2p/src/driver/tests.rs#L351
 [`a_message_from_an_operator_the_node_does_not_know_is_not_taken`]:
-  ../../crates/ciphernode/p2p/src/driver/tests.rs#L402
+  ../../crates/ciphernode/p2p/src/driver/tests.rs#L403
 [`a_peer_that_shows_the_proof_of_another_peer_gets_nothing_and_is_dropped`]:
-  ../../crates/ciphernode/p2p/src/driver/tests.rs#L534
+  ../../crates/ciphernode/p2p/src/driver/tests.rs#L535
 [`nodes_that_know_only_a_bootstrap_node_find_each_other`]:
-  ../../crates/ciphernode/p2p/src/driver/tests.rs#L390
+  ../../crates/ciphernode/p2p/src/driver/tests.rs#L391
