@@ -55,9 +55,12 @@ jobs:
 
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # nextest runs every crate's tests at once, where cargo test runs one crate after another:
-      # e3-p2p's tests, which mostly wait on timers, then overlap the simulator's.
-      - run: cargo nextest run --workspace --locked
+      # nextest runs every crate's tests at once, where cargo test runs one crate after another.
+      # e3-p2p's tests run nodes on loopback and publish as soon as they connect: beside the
+      # simulator's tests, which take every core, a node can join the topic after the message has
+      # gone. They run on their own, after the others.
+      - run: cargo nextest run --workspace --exclude e3-p2p --locked
+      - run: cargo nextest run -p e3-p2p --locked
       - run: cargo test --workspace --doc --locked
       # The explorer's copies of the crate graph, the book, and the code the book links to.
       - run: python3 docs/explorer/generate.py --check
