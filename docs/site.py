@@ -95,12 +95,13 @@ def clear(out):
 
 def built(out):
     """Whether a directory holds a build of the site: its own page carries the build's mark, or is
-    the page of a build from before the mark."""
+    the page of a build from before the mark. The bytes are compared as they are: reading them as
+    text would take another page's line endings for ours."""
     home = out / "index.html"
     if not home.is_file():
         return False
-    text = home.read_text(encoding="utf-8", errors="replace")
-    return MARK in text or text == UNMARKED_HOME
+    data = home.read_bytes()
+    return MARK.encode() in data or data == UNMARKED_HOME.encode()
 
 
 def mark(page, old, new):
