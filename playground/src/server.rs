@@ -42,6 +42,9 @@ const PAGE: &[(&str, &str, &str)] = &[
 const FONT: &[u8] = include_bytes!("../../docs/explorer/fonts/openmono-regular-latin.woff2");
 const FONT_BOLD: &[u8] = include_bytes!("../../docs/explorer/fonts/openmono-bold-latin.woff2");
 const WORDMARK: &[u8] = include_bytes!("../../docs/explorer/fonts/opencode-wordmark.woff2");
+/// The Interfold's mark, which a tab shows, pinned or not: the explorer's icon.
+const ICON: &[u8] = include_bytes!("../../docs/explorer/favicon.svg");
+const SVG: &str = "image/svg+xml";
 
 /// The largest request the server reads: commands are small.
 const MAX_REQUEST: u64 = 256 * 1024;
@@ -244,6 +247,7 @@ fn route(shared: &Shared, request: &Request) -> Response {
         ("GET", "/fonts/openmono-regular-latin.woff2") => Response::page("font/woff2", FONT),
         ("GET", "/fonts/openmono-bold-latin.woff2") => Response::page("font/woff2", FONT_BOLD),
         ("GET", "/fonts/opencode-wordmark.woff2") => Response::page("font/woff2", WORDMARK),
+        ("GET", "/favicon.svg") => Response::new(200, SVG, ICON),
         ("GET", "/api/state") => {
             let world = shared.world.lock().expect("the world lock");
             let since = since(&world, request.param("run"), request.param("since"));
@@ -322,6 +326,7 @@ fn explorer(shared: &Shared, file: &str) -> Response {
         Some("js") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
         Some("woff2") => "font/woff2",
+        Some("svg") => SVG,
         Some("txt") => "text/plain; charset=utf-8",
         _ => return Response::error(404, "not found"),
     };
@@ -613,6 +618,22 @@ mod tests {
             "a/b/c.js",
         ] {
             assert_eq!(explorer(&shared, escape).status, 404, "{escape}");
+        }
+    }
+
+    #[test]
+    fn the_page_and_the_explorer_show_the_interfold_s_mark() {
+        let shared = shared();
+        for path in ["/favicon.svg", "/explorer/favicon.svg"] {
+            let response = route(&shared, &request("GET", path, &[HOST], ""));
+            assert_eq!(response.status, 200, "{path}");
+            assert_eq!(response.content_type, SVG, "{path}");
+            assert_eq!(response.body, ICON, "{path}");
+        }
+        let explorer_page = std::fs::read_to_string(shared.explorer.join("index.html"))
+            .expect("the explorer's page");
+        for page in [include_str!("../web/index.html"), explorer_page.as_str()] {
+            assert!(page.contains(r#"rel="icon" type="image/svg+xml""#));
         }
     }
 }
