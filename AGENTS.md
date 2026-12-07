@@ -11,6 +11,11 @@ A code change is done when everything that explains the code agrees with it:
   are in `docs/explorer/guide.js`. A crate's description comes from its `Cargo.toml`; the crate
   table is in `README.md`.
 - **The playground** (`playground/` and its README), where the change affects what it runs or shows.
+  Its page runs in two modes, which `data-world` on its `<html>` names: `server` when
+  `e3-playground` serves it, and `browser` on the published site, where a worker runs the crate
+  built to WebAssembly (`playground/src/wasm.rs`). Keep the page's paths relative, and keep what the
+  crate builds in free of what does not build for `wasm32-unknown-unknown`. `python3 docs/site.py`
+  builds the site, and CI builds it for every pull request.
 
 Then run `python3 docs/explorer/generate.py`. It refreshes the explorer's crate graph, its copy of
 the book, and the code the book shows beside its links. It fails and lists each book link whose line

@@ -16,6 +16,20 @@ taken. The first build compiles the workspace's shared crates (see the main READ
 A Small committee takes thousands of deliveries. A debug build runs one from its request to its
 plaintext in about 10 s, a release build (`cargo run --release -p e3-playground`) in about 2.
 
+## On the web
+
+The playground is also published, with the book, at
+<https://theinterfold.github.io/ciphernode/playground/>. There it has no server: the page starts a
+worker that runs a world of its own, the same Rust built to WebAssembly, so each visitor, and each
+tab, starts with a fresh world, and saved runs stay in that visitor's browser. A Small committee
+runs from its request to its key in about 4 s there.
+
+`python3 docs/site.py` builds the published site into `target/site`: the explorer with the book, the
+playground's page, and its world, built with `wasm-pack` for the `wasm32-unknown-unknown` target
+that `rust-toolchain.toml` installs. Serve it with any static server, such as
+`python3 -m http.server -d target/site`. CI builds it for every pull request, and publishes it from
+`main`.
+
 ## What you see
 
 **Take the tour** in the page's header walks through it in two parts. The first points at each part

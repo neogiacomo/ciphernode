@@ -39,6 +39,9 @@ flight, one input at a time. You can crash an operator, stall its chain writer, 
 drop and delay what is in flight, and see each step the engine takes. The
 [playground guide](playground/README.md) explains what the page shows.
 
+The playground and the book are also published at <https://theinterfold.github.io/ciphernode/>,
+where the playground's world runs in your browser.
+
 ## Build and test
 
 ```sh

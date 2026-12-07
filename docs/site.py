@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Builds the published site: the architecture explorer with the book, and the playground, whose
+world runs in each visitor's browser.
+
+    python3 docs/site.py [--out DIR]
+
+The site goes to target/site unless --out names another directory. Serve it with any static
+server, as `python3 -m http.server -d target/site`. Building the playground's world takes
+wasm-pack and the wasm32-unknown-unknown target.
+
+On the site, the playground has no server. Its page starts a worker that runs a world of its own,
+the playground's Rust built to WebAssembly, so each page, and each visitor, has a fresh world, and
+saved runs stay in that visitor's browser.
+"""
+
+import argparse
+import shutil
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+EXPLORER = ROOT / "docs/explorer"
+PLAYGROUND = ROOT / "playground"
+
+# The site's own address opens the explorer, where the book starts.
+HOME = """<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Ciphernode v2</title>
+    <meta http-equiv="refresh" content="0; url=explorer/" />
+    <link rel="icon" type="image/svg+xml" href="explorer/favicon.svg" />
+  </head>
+  <body>
+    <p>
+      <a href="explorer/">The Ciphernode v2 book and architecture explorer</a> ·
+      <a href="playground/">The playground</a>
+    </p>
+  </body>
+</html>
+"""
+
+
+def copy(source, target, patterns):
+    """The files under `source` that match `patterns`, at the same places under `target`."""
+    for pattern in patterns:
+        for path in sorted(source.glob(pattern)):
+            if path.is_file():
+                destination = target / path.relative_to(source)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, destination)
+
+
+def mark(page, old, new):
+    """Changes one attribute of a page, which must have it exactly once."""
+    text = page.read_text(encoding="utf-8")
+    if text.count(old) != 1:
+        raise SystemExit(f"{page.name}: expected {old!r} once")
+    page.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--out", type=Path, default=ROOT / "target/site", help="where the site goes")
+    out = parser.parse_args().out.resolve()
+    if out.exists():
+        shutil.rmtree(out)
+
+    # The explorer, whose playground links go to the playground beside it.
+    explorer = out / "explorer"
+    copy(EXPLORER, explorer, ["*.html", "*.js", "*.css", "*.svg", "fonts/*"])
+    mark(explorer / "index.html", '<html lang="en">', '<html lang="en" data-playground="../playground/">')
+
+    # The playground's page, in the browser's mode, with the explorer's fonts and icon.
+    playground = out / "playground"
+    copy(PLAYGROUND / "web", playground, ["*.html", "*.js", "*.css"])
+    copy(EXPLORER, playground, ["favicon.svg", "fonts/*"])
+    mark(playground / "index.html", 'data-world="server"', 'data-world="browser"')
+
+    # Its world, as WebAssembly, which worker.js loads.
+    subprocess.run(
+        [
+            "wasm-pack", "build", str(PLAYGROUND), "--target", "web", "--release",
+            "--no-typescript", "--no-pack", "--out-dir", str(playground / "pkg"), "--", "--locked",
+        ],
+        check=True,
+    )
+    (playground / "pkg/.gitignore").unlink(missing_ok=True)
+
+    (out / "index.html").write_text(HOME, encoding="utf-8")
+    print(f"The site is in {out}")
+
+
+if __name__ == "__main__":
+    main()
