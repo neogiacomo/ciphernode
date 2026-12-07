@@ -99,10 +99,11 @@ a registry's logs named reach the hold at all: the network passes on no one else
 When the answer is `Fetch`, the machine emits a `FetchBlobs` effect and marks the slot for this
 sender and kind as taken ([`E3::start_fetch`]). The network brings the blobs into the store and
 answers `Peer`, which frees the slot and delivers the message ([`E3::receive`]), or `FetchFailed`.
-After a failure the slot stays with this message, and only a new copy of it, from the sender's
-re-send, starts the next try ([`E3::fetch_failed`]). Blobs come only from the message's publisher,
-and only once the E3 admits the message (D22). One fetch per sender and kind at a time bounds
-concurrent downloads.
+Blobs come from the peers that carried the message, the publisher first and then the relaying peer,
+and only once the E3 admits the message (D22). If a peer cannot give a blob, the next one gets its
+turn within the same fetch ([`Fetcher::failed`]). After `FetchFailed` the slot stays with this
+message, and only a new copy of it, from the sender's re-send, starts the next try
+([`E3::fetch_failed`]). One fetch per sender and kind at a time bounds concurrent downloads.
 
 ### Sending again
 
@@ -174,6 +175,7 @@ Previous: [6. Selection](06-selection.md) · [Contents](README.md) · Next: [8. 
 [`E3::start_fetch`]: ../../crates/protocol/src/e3.rs#L583
 [`E3::fetch_failed`]: ../../crates/protocol/src/e3.rs#L601
 [`E3::receive`]: ../../crates/protocol/src/e3.rs#L611
+[`Fetcher::failed`]: ../../crates/ciphernode/p2p/src/fetcher.rs#L238
 [`Dkg::admits_key`]: ../../crates/protocol/src/dkg/keys.rs#L28
 [`SignedProof::is_signed_by`]: ../../crates/protocol/src/proof.rs#L85
 [`ZkProof::payload_signing_hash`]: ../../crates/protocol/src/proof.rs#L53

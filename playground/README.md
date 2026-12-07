@@ -118,7 +118,8 @@ link opens in the same playground tab. The book's See it run sections use them;
 
 The default world is the one of [Appendix E](../docs/book/appendix-e-one-e3.md): four operators, a
 Minimum committee and seed 7. A test checks that the aggregator's steps match that appendix up to
-the key's publication, second for second.
+the key's publication, second for second, but for the two Shares addressed to other parties: the
+network here sends shares only to their recipient.
 
 The contract model counts deadlines from each request's terms. By default, tickets close 99 s after
 the request. The DKG deadline is the ticket deadline plus a 10,000 s window. Once N tickets are in,

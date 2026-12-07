@@ -49,9 +49,10 @@ checks.
 
 A DKG must not end up with two different keys from one member, so a job draws the randomness for its
 BFV keys, shares and encryptions from one saved seed ([`Jobs::rng`], D5). The first time, the seed
-is drawn from the operating system, sealed, and saved under the job's hash **before** any of it is
-used. Every later run finds the saved seed, and each use ("encryption key", "shares", …) derives its
-own ChaCha20 stream from it.
+is drawn from the operating system, sealed, and saved under the job's hash, the operator and the
+release **before** any of it is used. Every later run under the same release finds the saved seed,
+and each use ("encryption key", "shares", …) derives its own ChaCha20 stream from it. A run under
+another release finds no seed and draws a new one, so a job's inputs repeat only within one release.
 
 This reproduces the cryptographic inputs, not the bytes of the result: sealing the same secret uses
 a fresh [AES-GCM nonce], and proving the same statement again can give other proof bytes.

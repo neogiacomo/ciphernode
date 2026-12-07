@@ -126,7 +126,8 @@ The [playground](../../playground/README.md) runs the same machine and engine fo
 with the simulator's mock jobs and its own model of the contracts and the network. Where the
 simulator draws faults at random, the playground takes one delivery at a time, records what caused
 each, and lets you choose the faults. A test checks that in its default world the aggregator's steps
-match [Appendix E](appendix-e-one-e3.md), second for second, up to the key's publication.
+match [Appendix E](appendix-e-one-e3.md), second for second, up to the key's publication, but for
+the two Shares addressed to other parties, which its network does not deliver.
 
 ### Beyond the workspace
 

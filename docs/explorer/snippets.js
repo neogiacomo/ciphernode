@@ -882,6 +882,11 @@ const snippets = {
     "anchor": 181,
     "text": "/// The fetch whose next blob can run, of the sender with the fewest reads running.\nfn next_fetch_to_read(&self) -> Option<u64> {\n    self.fetches\n        .iter()\n        .filter(|(_, fetch)| {\n            fetch.waiting.front().is_some_and(|(blob, peer_index)| {\n                let peer = fetch.peers[*peer_index];\n                self.active_bytes.saturating_add(blob.len) <= MAX_ACTIVE_BYTES\n                    && self.per_peer.get(&peer).copied().unwrap_or_default()\n                        < MAX_ACTIVE_PER_PEER\n            })\n        })\n        .min_by_key(|(number, fetch)| {\n            let running = self.per_sender.get(&fetch.sender).copied();\n            (running.unwrap_or_default(), **number)\n        })\n        .map(|(number, _)| *number)\n}"
   },
+  "crates/ciphernode/p2p/src/fetcher.rs#L238": {
+    "start": 237,
+    "anchor": 238,
+    "text": "/// The read's peer could not give the blob: the next one gets its turn, or the fetch ends.\npub(crate) fn failed(&mut self, ticket: u64) {\n    let Some(running) = self.release(ticket) else {\n        return;\n    };\n    let Some(fetch) = self.fetches.get_mut(&running.fetch) else {\n        return;\n    };\n    let next = running.peer_index + 1;\n    if next < fetch.peers.len() {\n        fetch.waiting.push_front((running.blob, next));\n    } else {\n        self.finish(running.fetch, Err(NetworkError::Unavailable));\n    }\n}"
+  },
   "crates/ciphernode/p2p/src/inbound_ip_limits.rs#L39": {
     "start": 37,
     "anchor": 39,

@@ -13,8 +13,11 @@ comes back in the same second as `Sign`.
 
 To step through this run yourself, open
 [A quiet E3](https://theinterfold.github.io/ciphernode/playground/#scenario/quiet) in the
-playground. It starts this same world, and a playground test checks its aggregator against this
-table, second for second, up to the key's publication.
+playground. It starts this same world, and a playground test checks that its aggregator applies the
+inputs of this table at the same seconds, up to the key's publication, with one difference: the
+playground's network, like a real one, hands a share only to its recipient, so at 108 party 0
+receives two `Announced` Shares, not four. After the key the times differ: the playground's
+requester publishes the ciphertext 300 seconds after the key, at 421, not at 100500.
 
 ## Party 0: a roster member, and the aggregator
 
