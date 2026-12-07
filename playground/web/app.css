@@ -1173,6 +1173,8 @@ input[type="number"] {
   display: grid;
   gap: 6px;
   width: 280px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
   padding: 10px;
   font-size: 12px;
   border: 1px solid;
@@ -1232,6 +1234,28 @@ input[type="number"] {
 @media (max-width: 1280px) {
   .tagline {
     display: none;
+  }
+}
+@media (max-width: 640px) {
+  .masthead {
+    flex-wrap: wrap;
+    row-gap: 8px;
+    padding-block: 8px;
+  }
+  .masthead-tools {
+    flex-wrap: wrap;
+    margin-left: 0;
+  }
+  .cluster {
+    flex: 1 1 100%;
+    padding: 0;
+    border-left: 0;
+  }
+  .cluster-end {
+    margin-left: 0;
+  }
+  .cluster-row {
+    flex-wrap: wrap;
   }
 }
 @media (max-width: 1080px) {
@@ -2123,9 +2147,6 @@ body.busy #next {
   padding: 0 3px;
   font-size: 12px;
   background: var(--tint);
-}
-.share-file {
-  cursor: pointer;
 }
 .saved-head {
   display: flex;

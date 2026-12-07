@@ -15,7 +15,7 @@ use crate::{
 use alloy_primitives::Address;
 use e3_engine::{EffectKey, Store};
 use e3_protocol::{
-    node::{Effect, Node, Transaction},
+    node::{Effect, Input, Node, Transaction},
     E3Id, Machine, UnixSecs,
 };
 use serde::Serialize;
@@ -482,7 +482,12 @@ impl World {
                     Flight::Job => ("job", Some(lane), vec!["expedite", "delay"]),
                     Flight::Signature => ("signature", Some(lane), vec![]),
                     Flight::Blobs { .. } => {
-                        ("blobs", label.from, vec!["expedite", "delay", "fail"])
+                        let fetching = matches!(input.as_ref(), Input::Peer(_));
+                        let actions = match fetching {
+                            true => vec!["expedite", "delay", "fail"],
+                            false => vec!["expedite", "delay"],
+                        };
+                        ("blobs", label.from, actions)
                     }
                     Flight::Ciphertext => ("ciphertext", None, vec!["expedite", "delay"]),
                     Flight::Eligibility => ("eligibility", Some(0), vec!["expedite", "delay"]),

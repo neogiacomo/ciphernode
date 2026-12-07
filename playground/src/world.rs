@@ -44,6 +44,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// A run stops after this many deliveries, whatever it waits for.
 pub const MAX_RUN: usize = 20_000;
+/// The latest time a run can go to, about 35,000 years in: the deadlines and delays the world adds
+/// to its clock are each at most a week, so none of their sums overflows.
+pub const MAX_TIME: UnixSecs = 1 << 40;
 /// The registry's chain.
 const CHAIN_ID: u64 = 1;
 
@@ -204,8 +207,10 @@ pub enum Until {
     Time {
         at: UnixSecs,
     },
-    /// A call that lands with a fact.
-    Fact,
+    /// A call that lands with a fact of this E3.
+    Fact {
+        e3: u64,
+    },
     /// A step whose input has this name, and this kind when one is given: `announced Ready`.
     Step {
         input: String,
@@ -491,6 +496,11 @@ impl World {
     }
 
     fn advance(&mut self, until: &Until) -> Result<Ran, String> {
+        if let Until::Time { at } = until {
+            if *at > MAX_TIME {
+                return Err(format!("the clock goes up to {MAX_TIME}"));
+            }
+        }
         let target = match until {
             Until::Stage { e3, stage } => Some((
                 *e3,
@@ -516,9 +526,10 @@ impl World {
                     over && self.holders(&id).is_empty()
                 }
                 Until::Time { at } => self.next_due().is_none_or(|due| due > *at),
-                Until::Fact => self.events[start..]
-                    .iter()
-                    .any(|event| matches!(&event.body, Body::Tx(tx) if !tx.facts.is_empty())),
+                Until::Fact { e3 } => self.events[start..].iter().any(|event| {
+                    event.e3 == Some(*e3)
+                        && matches!(&event.body, Body::Tx(tx) if !tx.facts.is_empty())
+                }),
                 Until::Idle => self.queue.is_empty(),
                 Until::Step { input, source } => self.events[start..].iter().any(|event| {
                     let Body::Step(step) = &event.body else {

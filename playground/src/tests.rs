@@ -11,7 +11,7 @@ use crate::{
     settings::{Link, Network, Setup, Size, Span, Terms, Timing},
     world::{Body, Move, Recipe, Until, World},
 };
-use e3_protocol::{node::Stage, testing::e3};
+use e3_protocol::{node::Stage, testing::e3, UnixSecs};
 
 fn world(setup: Setup) -> World {
     World::new(setup, 1)
@@ -279,9 +279,10 @@ fn every_state_and_step_serializes() {
     ended(&mut world);
     let state = serde_json::to_string(&world.state(0)).expect("the state serializes");
     assert!(state.contains("\"type\":\"step\""));
-    let last = world.events().len() as u64;
-    for event in 1..=last {
-        if let Some(inspection) = world.inspect(event) {
+    for event in world.events() {
+        let inspection = world.inspect(event.id);
+        if matches!(event.body, Body::Step(_)) {
+            let inspection = inspection.expect("every step has an inspection");
             serde_json::to_string(&inspection).expect("an inspection serializes");
         }
     }
@@ -509,4 +510,107 @@ fn a_recipe_with_a_bad_change_names_it() {
         error,
         "this run cannot be rebuilt: change 2 of 2: there is no operator 9"
     );
+}
+
+/// The first item in flight whose actions `wanted` picks, stepping until there is one.
+fn in_flight(world: &mut World, wanted: impl Fn(&[&str]) -> bool) -> u64 {
+    for _ in 0..2_000 {
+        let found = world
+            .state(0)
+            .flights
+            .iter()
+            .find(|f| wanted(&f.actions))
+            .map(|f| f.id);
+        if let Some(id) = found {
+            return id;
+        }
+        world.make(Move::Steps { count: 1 }).expect("a step");
+    }
+    panic!("nothing of the kind came in flight");
+}
+
+#[test]
+fn a_fetch_fails_once() {
+    let mut world = world(Setup::default());
+    let fetch = in_flight(&mut world, |actions| actions.contains(&"fail"));
+    world.act(fetch, "fail", 0).expect("a fetch fails");
+    let actions = world
+        .state(0)
+        .flights
+        .iter()
+        .find(|flight| flight.id == fetch)
+        .map(|flight| flight.actions.clone())
+        .expect("the failure is still in flight, for the node to take");
+    assert!(!actions.contains(&"fail"));
+    let again = world
+        .act(fetch, "fail", 0)
+        .expect_err("it has failed already");
+    assert!(again.contains("does not apply"), "{again}");
+}
+
+#[test]
+fn a_ciphertext_after_the_compute_deadline_is_refused_and_the_e3_fails() {
+    // The requester computes a second longer than the hour in which its ciphertext is due.
+    let terms = Terms {
+        compute: Some(3_601),
+        compute_window: 3_600,
+        ..Terms::default()
+    };
+    let mut world = world(Setup {
+        terms,
+        ..Setup::default()
+    });
+    ended(&mut world);
+    let publication = world
+        .events()
+        .iter()
+        .find_map(|event| match &event.body {
+            Body::Tx(tx) if tx.name == "PublishCiphertext" => Some(tx),
+            _ => None,
+        })
+        .expect("the requester published");
+    assert!(!publication.accepted);
+    assert_eq!(publication.reason, Some("after the compute deadline"));
+    assert_eq!(world.reached(1, "CiphertextReady"), None);
+    assert_eq!(world.stage(1), Some(Stage::Failed));
+}
+
+#[test]
+fn the_next_fact_is_one_of_the_e3_s_own() {
+    let mut world = world(Setup::default());
+    stage(&mut world, "CommitteeFinalized");
+    world
+        .make(Move::Request {
+            terms: Terms::default(),
+        })
+        .expect("a second E3");
+    until(&mut world, Until::Fact { e3: 2 });
+    let last = world
+        .events()
+        .iter()
+        .rev()
+        .find(|event| matches!(&event.body, Body::Tx(tx) if !tx.facts.is_empty()))
+        .expect("a call that logged a fact");
+    assert_eq!(last.e3, Some(2));
+}
+
+#[test]
+fn a_replay_refuses_what_its_world_cannot_do() {
+    let mut recipe = world(Setup::default()).recipe();
+    // The world runs dry long before: the run it records went less far.
+    recipe.moves = vec![Move::Steps { count: 900_000 }];
+    let error = World::replay(&recipe, 1)
+        .err()
+        .expect("more than the world delivers");
+    assert!(error.contains("stopped before"), "{error}");
+    // Counts that add up past the budget, or past what a number holds.
+    recipe.moves = vec![Move::Steps { count: usize::MAX }, Move::Steps { count: 2 }];
+    let error = World::replay(&recipe, 1)
+        .err()
+        .expect("too many deliveries");
+    assert!(error.contains("at most"), "{error}");
+    // A time past where the clock can go.
+    recipe.moves = vec![Move::Wait { at: UnixSecs::MAX }];
+    let error = World::replay(&recipe, 1).err().expect("too late");
+    assert!(error.contains("the clock goes up to"), "{error}");
 }

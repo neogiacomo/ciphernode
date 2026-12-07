@@ -605,5 +605,6 @@ fn fact_e3(fact: &ChainFact) -> Option<E3Id> {
     Some(*e3)
 }
 
-#[cfg(test)]
+// The tests read the real jobs' crypto configuration.
+#[cfg(all(test, feature = "real-jobs"))]
 mod tests;

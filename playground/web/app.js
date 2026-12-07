@@ -21,25 +21,32 @@ function inPage() {
   const worker = new Worker("worker.js", { type: "module" });
   const waiting = new Map();
   let asked = 0;
+  let broken = null;
   worker.addEventListener("message", ({ data }) => {
     const reply = waiting.get(data.id);
     waiting.delete(data.id);
     const headers = { "Content-Type": "application/json" };
     reply?.resolve(new Response(data.body, { status: data.status, headers }));
   });
-  // A world that cannot start, or that stopped, answers nothing more.
+  // A world that cannot start, or that stopped, answers nothing more: what was asked, and what
+  // is asked later, fails at once.
   worker.addEventListener("error", (event) => {
     event.preventDefault();
-    for (const reply of waiting.values()) reply.reject(new Error(event.message));
+    broken = new Error(event.message || "the world in this page could not start");
+    for (const reply of waiting.values()) reply.reject(broken);
     waiting.clear();
   });
   return (url, init = {}) =>
     new Promise((resolve, reject) => {
+      if (broken) return reject(broken);
       const id = ++asked;
       waiting.set(id, { resolve, reject });
       worker.postMessage({ id, method: init.method ?? "GET", url, body: init.body ?? "" });
     });
 }
+
+/// How many commands the world refused or did not answer. The tour checks its own got through.
+let failures = 0;
 
 /// What the page says when its world does not answer.
 const SILENT =
@@ -289,10 +296,12 @@ async function deliver(command, { animate = false, quiet = false } = {}) {
     });
     reply = await response.json();
   } catch {
+    failures += 1;
     toast(SILENT, true);
     stopPlaying();
     return null;
   }
+  if (!reply.ok) failures += 1;
   if (reply.state) absorb(reply.state, animate);
   if (!reply.ok && !quiet) toast(reply.error ?? "That did not work.", true);
   return reply;
@@ -301,7 +310,9 @@ async function deliver(command, { animate = false, quiet = false } = {}) {
 async function load() {
   try {
     const response = await world(`api/state?since=${store.cursor}&run=${store.run ?? 0}`);
-    absorb(await response.json(), false);
+    const state = await response.json();
+    if (!response.ok) return toast(state.error ?? SILENT, true);
+    absorb(state, false);
   } catch {
     toast(SILENT, true);
   }
@@ -1432,14 +1443,18 @@ function stopPlaying() {
 async function play() {
   if (view.playing) return stopPlaying();
   if (store.next === null || blocked()) return;
+  const owner = {};
+  view.player = owner;
   view.playing = true;
   renderControls();
-  while (view.playing) {
+  const mine = () => view.playing && view.player === owner;
+  while (mine()) {
     const reply = await send({ op: "step", count: 1 }, { animate: true });
+    if (!mine()) return;
     if (!reply || !reply.ok || !reply.ran || reply.ran.steps === 0) break;
     await new Promise((resolve) => setTimeout(resolve, 1000 / view.speed));
   }
-  stopPlaying();
+  if (view.player === owner) stopPlaying();
 }
 
 async function step() {
@@ -1494,7 +1509,7 @@ async function runTo(spec) {
   const [kind, value] = spec.split(":");
   const e3 = view.focus ?? 1;
   const until = {
-    fact: { kind: "fact" },
+    fact: { kind: "fact", e3 },
     stage: { kind: "stage", e3, stage: value },
     ended: { kind: "ended", e3 },
     time: { kind: "time", at: store.now + Number(value) },
@@ -1895,6 +1910,15 @@ const SCENARIOS = [
   },
 ];
 
+/// Scenarios run one at a time: each sets up its world in several commands, which another scenario
+/// started meanwhile must not come between.
+let scenarios = Promise.resolve();
+function runScenario(scenario) {
+  const run = scenarios.then(() => scenario.run());
+  scenarios = run.catch(() => null);
+  return run;
+}
+
 function renderScenarios() {
   const menu = $("scenario-menu");
   menu.append(p("Each one starts a new world, sets the scene and pauses.", "menu-note"));
@@ -1904,7 +1928,7 @@ function renderScenarios() {
     button.append(scenario.title, el("small", null, scenario.text));
     button.addEventListener("click", async () => {
       closeMenus();
-      const message = await scenario.run();
+      const message = await runScenario(scenario);
       if (message) toast(message);
     });
     menu.append(button);
@@ -1929,8 +1953,20 @@ async function openLinkedScenario() {
   if (tourActive()) endTour();
   $("invite").hidden = true;
   closeMenus();
-  const message = await scenario.run();
+  const message = await runScenario(scenario);
   if (message) toast(message);
+}
+
+/// Follows another E3: its lanes, its stage, its cards and its panel.
+function focusOn(e3) {
+  view.focus = e3;
+  layout();
+  renderRows();
+  renderHeads();
+  renderBand(false);
+  renderStrip();
+  view.panelKey = null;
+  renderPanel();
 }
 
 // ---- Wiring the page ----------------------------------------------------------------------
@@ -1969,16 +2005,7 @@ function setUp() {
     savePrefs();
   });
   $("strip").addEventListener("click", () => showTab("e3"));
-  $("focus").addEventListener("change", (event) => {
-    view.focus = Number(event.target.value);
-    layout();
-    renderRows();
-    renderHeads();
-    renderBand(false);
-    renderStrip();
-    view.panelKey = null;
-    renderPanel();
-  });
+  $("focus").addEventListener("change", (event) => focusOn(Number(event.target.value)));
   for (const button of document.querySelectorAll("[data-menu]")) {
     button.addEventListener("click", (event) => {
       event.stopPropagation();

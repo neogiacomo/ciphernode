@@ -199,8 +199,8 @@ Previous: [16. Starting, stopping, operating](16-operating.md) · [Contents](REA
 [`Sim::submit`]: ../../crates/testing/sim/src/lib.rs#L370
 [`MockJobs`]: ../../crates/testing/sim/src/jobs.rs#L32
 [`RealJobs`]: ../../crates/testing/sim/src/real_jobs.rs#L18
-[`FAULTS`]: ../../crates/testing/sim/src/tests/mod.rs#L26
-[`committee_with`]: ../../crates/testing/sim/src/tests/mod.rs#L41
+[`FAULTS`]: ../../crates/testing/sim/src/tests/mod.rs#L24
+[`committee_with`]: ../../crates/testing/sim/src/tests/mod.rs#L39
 [`members_that_accept_a_roster_accept_the_same_one`]: ../../crates/testing/sim/src/tests/dkg.rs#L73
 [`no_member_sends_two_different_keys_or_shares`]: ../../crates/testing/sim/src/tests/dkg.rs#L167
 [`the_committee_publishes_one_key_and_every_member_sees_the_dkg_end`]:

@@ -135,6 +135,24 @@ fn command(world: &mut World, body: &[u8]) -> Answer {
         Ok(envelope) => envelope,
         Err(error) => return Answer::error(400, &format!("a malformed command: {error}")),
     };
+    // A page that shows an earlier run, such as a second tab after a reset, names items and
+    // operators of that run: its changes must not land on this one. It gets this run instead.
+    let current = envelope.run == 0 || envelope.run == world.run_id();
+    let fresh = matches!(
+        envelope.command,
+        Command::Reset { .. } | Command::Replay { .. }
+    );
+    if !current && !fresh {
+        let reply = Reply {
+            ok: false,
+            error: Some("This page showed an earlier run: here is the current one.".into()),
+            ran: None,
+            requested: None,
+            note: None,
+            state: Some(world.state(0)),
+        };
+        return Answer::json(409, &reply);
+    }
     let mut since = since(world, Some(envelope.run), Some(envelope.since));
     let mut requested = None;
     let mut note = None;

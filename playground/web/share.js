@@ -267,11 +267,7 @@ async function loadShared(shared, what = "A shared run") {
   const { focus, selected } = shared.view ?? {};
   if (focus !== undefined && focus !== null && focus !== view.focus) {
     if (store.chain.some((request) => request.e3 === focus)) {
-      view.focus = focus;
-      layout();
-      renderRows();
-      renderHeads();
-      renderBand(false);
+      focusOn(focus);
       renderControls();
     }
   }
@@ -335,6 +331,7 @@ function setUpShare() {
   $("share-paste").addEventListener("keydown", (event) => {
     if (event.key === "Enter") openPasted();
   });
+  $("share-file-button").addEventListener("click", () => $("share-file").click());
   $("share-file").addEventListener("change", openFile);
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !$("share").hidden) closeShare();

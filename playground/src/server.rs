@@ -46,8 +46,11 @@ const WORDMARK: &[u8] = include_bytes!("../../docs/explorer/fonts/opencode-wordm
 const ICON: &[u8] = include_bytes!("../../docs/explorer/favicon.svg");
 const SVG: &str = "image/svg+xml";
 
-/// The largest request the server reads: commands are small.
-const MAX_REQUEST: u64 = 256 * 1024;
+/// The largest body the server reads. Commands are small, but a replay carries a whole recipe: up
+/// to 10,000 changes, the largest of them a network of 24 links, about 1.4 kB each.
+const MAX_BODY: usize = 16 << 20;
+/// The request line and headers, on top of the body.
+const MAX_HEAD: u64 = 64 << 10;
 
 const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
     font-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; \
@@ -140,14 +143,16 @@ fn handle(shared: &Shared, stream: TcpStream) -> io::Result<()> {
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
     let mut writer = stream.try_clone()?;
     let response = match read(stream)? {
-        Some(request) => route(shared, &request),
+        Some(Ok(request)) => route(shared, &request),
+        Some(Err(response)) => response,
         None => return Ok(()),
     };
     write(&mut writer, response)
 }
 
-fn read(stream: TcpStream) -> io::Result<Option<Request>> {
-    let mut reader = BufReader::new(stream.take(MAX_REQUEST));
+/// A request, or the answer to one the server will not read.
+fn read(stream: TcpStream) -> io::Result<Option<Result<Request, Response>>> {
+    let mut reader = BufReader::new(stream.take(MAX_HEAD + MAX_BODY as u64));
     let mut line = String::new();
     if reader.read_line(&mut line)? == 0 {
         return Ok(None);
@@ -183,9 +188,13 @@ fn read(stream: TcpStream) -> io::Result<Option<Request>> {
         .header("content-length")
         .and_then(|value| value.parse().ok())
         .unwrap_or(0);
+    if length > MAX_BODY {
+        let message = format!("a request carries at most {} MiB", MAX_BODY >> 20);
+        return Ok(Some(Err(Response::error(413, &message))));
+    }
     request.body.resize(length, 0);
     reader.read_exact(&mut request.body)?;
-    Ok(Some(request))
+    Ok(Some(Ok(request)))
 }
 
 fn write(stream: &mut TcpStream, response: Response) -> io::Result<()> {
@@ -196,6 +205,7 @@ fn write(stream: &mut TcpStream, response: Response) -> io::Result<()> {
         404 => "Not Found",
         405 => "Method Not Allowed",
         409 => "Conflict",
+        413 => "Payload Too Large",
         415 => "Unsupported Media Type",
         _ => "Error",
     };
@@ -436,6 +446,42 @@ mod tests {
         let world = shared.world.lock().expect("the world");
         assert_eq!(world.run_id(), 2);
         assert_eq!(world.events().len(), before);
+    }
+
+    #[test]
+    fn a_command_from_a_page_that_shows_an_earlier_run_changes_nothing() {
+        let shared = shared();
+        // Another tab started over: the world is in run 2, and this page still shows run 1.
+        *shared.world.lock().expect("the world") = World::new(Setup::default(), 2);
+        let before = shared.world.lock().expect("the world").events().len();
+        let origin = ("Origin", "http://127.0.0.1:4747");
+        let body = r#"{"since":5,"run":1,"command":{"op":"crash","operator":4}}"#;
+        let response = route(
+            &shared,
+            &request("POST", "/api/command", &[HOST, JSON, origin], body),
+        );
+        assert_eq!(response.status, 409);
+        let reply: serde_json::Value = serde_json::from_slice(&response.body).expect("JSON");
+        assert_eq!(reply["state"]["run"], 2);
+        assert_eq!(
+            shared.world.lock().expect("the world").events().len(),
+            before
+        );
+    }
+
+    #[test]
+    fn a_body_past_the_limit_gets_an_answer() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+        let address = listener.local_addr().expect("its address");
+        let mut client = TcpStream::connect(address).expect("a connection");
+        let head = format!(
+            "POST /api/command HTTP/1.1\r\nHost: {address}\r\nContent-Length: {}\r\n\r\n",
+            MAX_BODY + 1
+        );
+        client.write_all(head.as_bytes()).expect("the request");
+        let (server, _) = listener.accept().expect("the connection");
+        let read = read(server).expect("the head").expect("a request");
+        assert_eq!(read.err().expect("not read").status, 413);
     }
 
     #[test]

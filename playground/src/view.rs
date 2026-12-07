@@ -1083,8 +1083,8 @@ fn effect_phrases(effects: &[Effect], names: &Names) -> Vec<String> {
             Effect::FetchBlobs(fetch) => {
                 let kind = kind_words(fetch.message.body.kind());
                 phrases.named(
-                    format!("fetched the blobs of {{}}'s {kind}"),
-                    format!("fetched the {kind} blobs of {{}}"),
+                    format!("asked for the blobs of {{}}'s {kind}"),
+                    format!("asked for the {kind} blobs of {{}}"),
                     names.name(&fetch.message.sender),
                 )
             }

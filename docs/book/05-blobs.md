@@ -64,6 +64,8 @@ refusal matters because a job or a fetch can finish after its E3 ended, and its 
 back. The runtime closes an E3 right after the step in which its work ended ([`Node::working`] no
 longer lists it), and at a start it deletes what is left of E3s the machine no longer works on
 ([`sweep`]). Deleting the folder also removes the node's stored key share, a sealed blob of that E3.
+A deletion that fails is only logged, as a warning, and the node goes on: until a later start's
+sweep deletes the folder, the sealed share stays on disk.
 
 ## Read the code
 

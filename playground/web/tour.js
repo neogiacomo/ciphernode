@@ -31,11 +31,23 @@ const isStep = (name, kind) => (e) =>
   e.type === "step" && e.input.name === name && (!kind || e.input.kind === kind);
 const isCall = (name) => (e) => e.type === "tx" && e.name === name && e.accepted;
 
-/// Waits for the reader to deliver something.
+/// The events a delivery makes: a step, a refusal, a loss, a call. A crash or a take-down adds
+/// events too, but delivers nothing.
+const DELIVERIES = new Set(["step", "refused", "lost", "tx"]);
+
+/// Waits for the reader to deliver something. A new run, as Start over makes, starts the wait over.
 function waitForStep(done) {
-  const start = store.cursor;
+  let run = store.run;
+  let seen = store.events.length;
   const handler = () => {
-    if (store.cursor > start) done();
+    if (store.run !== run) {
+      run = store.run;
+      seen = store.events.length;
+      return;
+    }
+    const delivered = store.events.slice(seen).some((event) => DELIVERIES.has(event.type));
+    seen = store.events.length;
+    if (delivered) done();
   };
   document.addEventListener("world", handler);
   return () => document.removeEventListener("world", handler);
@@ -176,6 +188,7 @@ const E3_TOUR = [
   {
     before: async () => {
       await reset(PLAIN);
+      if (!tourActive()) return;
       await until({ kind: "stage", e3: 1, stage: "Requested" });
     },
     target: () => focusRow(isCall("RequestE3")),
@@ -311,6 +324,7 @@ function endTour() {
 async function showTourStep() {
   tour.cleanup?.();
   tour.cleanup = null;
+  tour.retry = false;
   const step = tour.steps[tour.index];
   const last = tour.index === tour.steps.length - 1;
   $("tour-count").textContent = `${tour.name === "e3" ? "One E3" : "The page"} · ${tour.index + 1} of ${tour.steps.length}`;
@@ -320,8 +334,10 @@ async function showTourStep() {
   if (step.before) {
     $("tour-text").replaceChildren(p("Getting there…", "waiting"));
     place(null);
+    const failed = failures;
     await step.before();
     if (!tourActive() || tour.steps[tour.index] !== step) return;
+    if (failures !== failed) return stuckTourStep();
   }
   const waits = Boolean(step.wait) && (!step.canWait || step.canWait());
   const text = step.text.map((paragraph) => p(paragraph));
@@ -351,7 +367,20 @@ function resolveTarget(target) {
   return document.querySelector(target);
 }
 
+/// A step whose commands the world refused: the tour stays, says so, and offers to try again.
+function stuckTourStep() {
+  const text = "The world did not get there: the message below says why.";
+  $("tour-text").replaceChildren(p(`${text} Try again, or end the tour.`, "waiting"));
+  $("tour-next").textContent = "Try again";
+  $("tour-next").disabled = false;
+  tour.retry = true;
+}
+
 function nextTourStep() {
+  if (tour.retry) {
+    tour.retry = false;
+    return showTourStep();
+  }
   const step = tour.steps[tour.index];
   if (step.onNext) return step.onNext();
   if (tour.index === tour.steps.length - 1) return endTour();

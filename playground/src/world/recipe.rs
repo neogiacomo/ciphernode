@@ -182,26 +182,45 @@ impl World {
         if recipe.moves.len() > MAX_MOVES {
             return Err(format!("a run holds at most {MAX_MOVES} changes"));
         }
-        let steps: usize = recipe
+        let too_many = || format!("a run delivers at most {MAX_STEPS} things");
+        let steps = recipe
             .moves
             .iter()
-            .map(|change| match change {
-                Move::Steps { count } => *count,
-                _ => 0,
-            })
-            .sum();
-        if steps > MAX_STEPS {
-            return Err(format!("a run delivers at most {MAX_STEPS} things"));
-        }
+            .try_fold(0usize, |sum, change| match change {
+                Move::Steps { count } => sum.checked_add(*count).filter(|sum| *sum <= MAX_STEPS),
+                _ => Some(sum),
+            });
+        steps.ok_or_else(too_many)?;
         let mut world = World::new(recipe.setup.clone(), run);
         let total = recipe.moves.len();
+        let failed = |index: usize, error: String| {
+            format!(
+                "this run cannot be rebuilt: change {} of {total}: {error}",
+                index + 1
+            )
+        };
+        // What a wait delivers counts too, against what is left of the same budget.
+        let mut left = MAX_STEPS;
         for (index, change) in recipe.moves.iter().enumerate() {
-            world.make(change.clone()).map_err(|error| {
-                format!(
-                    "this run cannot be rebuilt: change {} of {total}: {error}",
-                    index + 1
-                )
-            })?;
+            if let Move::Steps { count } = change {
+                if *count > left {
+                    return Err(too_many());
+                }
+            }
+            if matches!(change, Move::Wait { .. }) && left == 0 {
+                return Err(too_many());
+            }
+            let made = world
+                .make(change.clone())
+                .map_err(|error| failed(index, error))?;
+            if let Some(ran) = made.ran {
+                // A recipe records what each run delivered, so here each one gets as far.
+                if !ran.reached {
+                    let error = "it stopped before it got as far as the run did".to_owned();
+                    return Err(failed(index, error));
+                }
+                left = left.checked_sub(ran.steps).ok_or_else(too_many)?;
+            }
         }
         Ok(world)
     }

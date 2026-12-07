@@ -165,6 +165,9 @@ impl Contracts {
         if request.stage != Stage::KeyPublished {
             return Err("no key to compute under");
         }
+        if now > request.timeout.0 {
+            return Err("after the compute deadline");
+        }
         let deadline = now + request.terms.decryption_window;
         request.reach(Stage::CiphertextReady, now);
         request.timeout = (deadline, FailureReason::DecryptionTimeout);

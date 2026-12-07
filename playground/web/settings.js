@@ -49,7 +49,7 @@ function savePrefs() {
   } catch {}
 }
 
-const drawer = { tab: "network", timer: null };
+const drawer = { tab: "network", timer: null, network: null, timing: null };
 
 function openSettings(tab) {
   if (tab) drawer.tab = tab;
@@ -88,10 +88,20 @@ function renderSettingsLive() {
 
 // ---- Controls ------------------------------------------------------------------------------
 
-/// A labelled control, with a hint below it: a line of text, or a node.
+let groups = 0;
+
+/// A labelled control, with a hint below it: a line of text, or a node. A control of several
+/// inputs, as a span's two ends, is a group: the caption names it, and each input names itself.
 function field(label, control, hint) {
-  const node = el("label", "field");
-  node.append(el("span", null, label), control);
+  const several = control.querySelectorAll("input, select").length > 1;
+  const node = el(several ? "div" : "label", "field");
+  const caption = el("span", null, label);
+  if (several) {
+    caption.id = `field-${(groups += 1)}`;
+    node.setAttribute("role", "group");
+    node.setAttribute("aria-labelledby", caption.id);
+  }
+  node.append(caption, control);
   if (hint) node.append(typeof hint === "string" ? el("small", null, hint) : hint);
   return node;
 }
@@ -114,12 +124,17 @@ function numberInput(value, min, max, onChange, step = 1) {
   input.max = max;
   input.step = step;
   input.value = value;
+  let last = value;
   input.addEventListener("change", () => {
     const parsed = Number(input.value);
-    if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
-      toast(`Pick a value from ${fmt(min)} to ${fmt(max)}.`, true);
+    const valid = input.value.trim() !== "" && input.checkValidity() && Number.isFinite(parsed);
+    if (!valid || parsed < min || parsed > max) {
+      const what = step === 1 ? "whole number" : "value";
+      toast(`Pick a ${what} from ${fmt(min)} to ${fmt(max)}.`, true);
+      input.value = last;
       return;
     }
+    last = parsed;
     onChange(parsed);
   });
   return input;
@@ -155,8 +170,16 @@ function spanInput(span, onChange, limit = 86400) {
     if (value.min > secs) value.min = secs;
     onChange({ ...value });
   });
+  min.setAttribute("aria-label", "From, in seconds");
+  max.setAttribute("aria-label", "To, in seconds");
   wrap.append(min, el("span", "muted", "to"), max, el("span", "muted", "s"));
   return wrap;
+}
+
+/// A control with a name of its own, for one that no label wraps alone.
+function named(control, name) {
+  control.setAttribute("aria-label", name);
+  return control;
 }
 
 function checkbox(checked, onChange) {
@@ -235,14 +258,30 @@ function saved(text = "Applied to what is sent from now on.") {
   }
 }
 
+/// Applies a change to the network last asked for, not to the one drawn: an edit made before the
+/// world answers the one before it keeps that one. `update` is the fields that change, or a
+/// function from the network to the next.
+function changeNetwork(update) {
+  const latest = drawer.network ?? store.network;
+  drawer.network = typeof update === "function" ? update(latest) : { ...latest, ...update };
+  return applyNetwork(drawer.network);
+}
+
 async function applyNetwork(network) {
   const reply = await send({ op: "network", network });
+  if (drawer.network === network || !reply?.ok) drawer.network = null;
   if (reply?.ok) saved();
   renderSettings();
 }
 
+function changeTiming(update) {
+  drawer.timing = { ...(drawer.timing ?? store.timing), ...update };
+  return applyTiming(drawer.timing);
+}
+
 async function applyTiming(timing) {
   const reply = await send({ op: "timing", timing });
+  if (drawer.timing === timing || !reply?.ok) drawer.timing = null;
   if (reply?.ok) saved();
   renderSettings();
 }
@@ -250,9 +289,9 @@ async function applyTiming(timing) {
 // ---- Tabs ----------------------------------------------------------------------------------
 
 function networkSettings() {
-  const network = structuredClone(store.network);
+  const network = structuredClone(drawer.network ?? store.network);
   if (!network) return [p("Loading…", "muted")];
-  const change = (update) => applyNetwork({ ...network, ...update });
+  const change = (update) => changeNetwork(update);
   const nodes = [
     p(
       "How gossip travels between operators. A change applies to what is sent from now on; what is already in flight keeps its time.",
@@ -298,18 +337,29 @@ function networkSettings() {
       drop: 0,
       cut: false,
     };
-    const update = (patch) => {
-      const linked = { ...current, ...patch };
-      const links = network.links.filter((l) => l.operator !== op.number);
-      if (linked.latency || linked.drop || linked.cut) links.push(linked);
-      change({ links });
-    };
+    const update = (patch) =>
+      changeNetwork((latest) => {
+        const now = latest.links.find((l) => l.operator === op.number) ?? current;
+        const linked = { ...now, ...patch };
+        const links = latest.links.filter((l) => l.operator !== op.number);
+        if (linked.latency || linked.drop || linked.cut) links.push(linked);
+        return { ...latest, links };
+      });
     const row = el("tr");
     const cells = [
       el("span", null, `op ${op.number}`),
-      numberInput(current.latency, 0, 86400, (latency) => update({ latency })),
-      numberInput(Math.round(current.drop * 100), 0, 100, (drop) => update({ drop: drop / 100 })),
-      checkbox(current.cut, (cut) => update({ cut })),
+      named(
+        numberInput(current.latency, 0, 86400, (latency) => update({ latency })),
+        `op ${op.number}: added delay, in seconds`,
+      ),
+      named(
+        numberInput(Math.round(current.drop * 100), 0, 100, (drop) => update({ drop: drop / 100 })),
+        `op ${op.number}: lost, in percent`,
+      ),
+      named(
+        checkbox(current.cut, (cut) => update({ cut })),
+        `op ${op.number}: cut off`,
+      ),
     ];
     for (const cell of cells) {
       const td = el("td");
@@ -335,9 +385,9 @@ const TIMES = [
 ];
 
 function timingSettings() {
-  const timing = store.timing;
+  const timing = drawer.timing ?? store.timing;
   if (!timing) return [p("Loading…", "muted")];
-  const change = (update) => applyTiming({ ...timing, ...update });
+  const change = (update) => changeTiming(update);
   const nodes = [
     p(
       "How long each kind of work takes, drawn at random within its span. Applies to work started from now on.",
@@ -368,10 +418,16 @@ function termsSettings() {
   const never = terms.compute === null;
   const compute = el("span", "inputs");
   compute.append(
-    numberInput(never ? 300 : terms.compute, 1, 604800, (secs) => change({ compute: secs })),
+    named(
+      numberInput(never ? 300 : terms.compute, 1, 604800, (secs) => change({ compute: secs })),
+      "Seconds",
+    ),
     el("span", "muted", "s"),
     el("span", "muted", "never"),
-    checkbox(never, (on) => change({ compute: on ? null : 300 })),
+    named(
+      checkbox(never, (on) => change({ compute: on ? null : 300 })),
+      "Never",
+    ),
   );
   if (never) compute.firstChild.disabled = true;
   const secs = (key, max = 604800) => {

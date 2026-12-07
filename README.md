@@ -34,9 +34,10 @@ refresh its data with `python3 docs/explorer/generate.py`; CI checks that it is 
 cargo run -p e3-playground
 ```
 
-Then open <http://127.0.0.1:4747/>. Four simulated operators run an E3 while you deliver what is in
-flight, one input at a time. You can crash an operator, stall its chain writer, make it cheat, or
-drop and delay what is in flight, and see each step the engine takes. The
+Then open the address it prints: <http://127.0.0.1:4747/>, or another port if 4747 is taken.
+`cargo run -p e3-playground -- --open` opens it for you. Four simulated operators run an E3 while
+you deliver what is in flight, one input at a time. You can crash an operator, stall its chain
+writer, make it cheat, or drop and delay what is in flight, and see each step the engine takes. The
 [playground guide](playground/README.md) explains what the page shows.
 
 The playground and the book are also published at <https://theinterfold.github.io/ciphernode/>,
