@@ -1,79 +1,63 @@
 # The Ciphernode v2 Book
 
-A guided path through the v2 ciphernode: what it does, how it is built, and where each rule lives in
-the code.
+A short book about the design of the v2 ciphernode: the problems that it has to solve, the
+mechanisms that solve them, what each mechanism costs, and where the code is.
+
+It is written for software and system engineers who have to judge the design, and say either "we go
+with this" or "this is the part we want to change". It does not assume that you know the codebase,
+and it explains the cryptography and the contracts only as far as the design needs them.
 
 The [decision log](../architecture/node-v2-decisions.md) records what was decided, one decision at a
-time. This book teaches the design those decisions add up to, in an order you can learn it in. It is
-for an engineer who knows distributed systems and threshold cryptography, and is new to this
-codebase.
+time. This book explains the design that those decisions add up to, in an order in which it can be
+learned.
 
 ## How to read it
 
-Read Part I and Part II in order: they are short, and everything else builds on them. After that,
-Part III and Part IV do not depend on each other.
+Read chapters 1 and 2 first, in order. Chapter 1 gives the problem and the vocabulary, and chapter 2
+gives the structure that everything else stands on. Chapters 3 to 6 then look at the node from four
+sides. They can be read in any order, although chapter 3 is the one that the others refer to most.
+Chapter 7 is about running a node and trusting it, and chapter 8 puts the costs of the whole design
+side by side.
 
-```text
- 1 ─▶ 2 ─▶ 3 ─▶ 4 ─▶ 5 ─┬─▶ 6 ─▶ 7 ─▶ 8 ─▶ 9 ─▶ 10 ─▶ 11      Part III: what the node decides
-                        └─▶ 12 ─▶ 13 ─▶ 14 ─▶ 15 ─▶ 16       Part IV: how it touches the world
-```
+| If you want                    | Read                                                          |
+| ------------------------------ | ------------------------------------------------------------- |
+| The design, in one sitting     | Chapters 1 and 2                                              |
+| What a node does during one E3 | Chapter 3, with [Appendix E](appendix-e-one-e3.md)            |
+| To judge the design            | Chapter 8, then the chapters that it points to                |
+| To run a node                  | Chapter 7                                                     |
+| To change the code             | The part of chapter 7 on tests, then the chapter of your area |
+| One fact                       | The appendices                                                |
 
-| If you want                                    | Read                                      |
-| ---------------------------------------------- | ----------------------------------------- |
-| The architecture, in one sitting               | Chapters 1 to 4                           |
-| The protocol: what a node decides, and why     | Chapters 6 to 11                          |
-| One E3 from ticket to plaintext                | [Appendix E](appendix-e-one-e3.md)        |
-| The node as a program: I/O, startup, operation | Chapters 12 to 16                         |
-| To change the code                             | Chapter 17, then the chapter of your area |
-| One fact                                       | The appendices                            |
-
-Chapters 6 to 17 share one shape: where the work starts, the questions the node has to answer, the
-design that answers them, with its decisions cited where they apply, a short list of code to read in
-order, and what shows it at work: a scenario in the playground, then the tests. Chapters 1 to 5 set
-up the vocabulary the others use, more briefly. The reading lists matter. The code has good
-comments, and the book is a map to them, not a replacement.
+Each chapter starts from a difficulty, explains the mechanism that answers it, with an example, and
+says what the mechanism costs. Each one ends with a short list of code to read, and with scenarios
+of the playground that show the mechanism at work.
 
 ## Contents
 
-**Part I · Orientation**
+**Part I · The design**
 
-1. [What a ciphernode does](01-what-a-ciphernode-does.md). What the node reads from the contracts
-   and asks of them, the stages of an E3, and where each problem is handled.
-2. [One machine, many adapters](02-one-machine.md). The design in one chapter: a pure state machine,
-   an engine around it, one crate per kind of I/O, and what it replaced.
+1. [The problem](01-the-problem.md). What the Interfold does, the life of one E3, what can go wrong
+   around a node, and what the node must guarantee anyway.
+2. [The architecture](02-the-architecture.md). A machine that decides, an engine that records and a
+   shell that acts: each decision with its reasons and what it costs.
 
-**Part II · The core**
+**Part II · The mechanisms**
 
-3. [The machine](03-the-machine.md). State, step, inputs and effects. Why time and randomness are
-   inputs.
-4. [Durability](04-durability.md). One transaction per step, the outbox, replay, and what a crash
-   costs.
-5. [Blobs](05-blobs.md). Where the large bytes and the secrets live.
+3. [The protocol](03-the-protocol.md). Selection, the DKG, decryption, accusations and endings: how
+   the members agree with nobody in charge.
+4. [The cryptography](04-the-cryptography.md). A key that nobody holds, what every proof is tied to,
+   and work that comes out the same when it is done twice.
+5. [The blockchain](05-the-blockchain.md). Confirmed logs in as facts, calls out until the chain
+   says that they are finished, and the one endpoint that the node believes.
+6. [The network](06-the-network.md). Small signed messages, the rule that judges each one before
+   anything is written, blobs fetched on demand, and senders that repeat themselves.
 
-**Part III · The life of an E3**
+**Part III · Running it**
 
-6. [Selection](06-selection.md). From a request to a committee, without one peer message.
-7. [Messages between members](07-messages.md). Envelopes, admission, the hold, fetching and
-   re-sending.
-8. [The DKG](08-dkg.md). Eight steps from a committee to a published key.
-9. [Decryption](09-decryption.md). From a ciphertext to a published plaintext.
-10. [Accusations](10-accusations.md). From a failing proof to a slash proposal.
-11. [Endings](11-endings.md). Deadlines, turns, and when an E3 leaves a node.
-
-**Part IV · The shell**
-
-12. [The runtime](12-runtime.md). The loop, the effects, the first catch-up, and how the node stops
-    work.
-13. [The chain adapter](13-chain.md). Logs in as facts, transactions out, and the operator's
-    account.
-14. [The network adapter](14-network.md). Gossip, blobs, and the bounds on both.
-15. [The jobs](15-jobs.md). The cryptography and the proofs, and why a job can safely run twice.
-16. [Starting, stopping, operating](16-operating.md). Preflight, the data directory, upgrades, and
-    what the node tells its operator.
-
-**Part V · Confidence**
-
-17. [Testing](17-testing.md). The test layers, the pinned bytes, the simulator and the playground.
+7. [Operating and testing](07-operating-and-testing.md). Starting, the data directory, upgrades,
+   what the node tells its operator, and how the design is tested.
+8. [Deciding](08-deciding.md). The bets of the design with their costs, the limits that it accepts,
+   what is not built, and the open points.
 
 **Appendices**
 
@@ -82,21 +66,23 @@ comments, and the book is a map to them, not a replacement.
 - [C. Numbers](appendix-c-numbers.md). The main time limits and bounds, with their sources.
 - [D. Dependencies](appendix-d-dependencies.md). The crates, inside and outside.
 - [E. One E3, step by step](appendix-e-one-e3.md). A recorded simulator run, seen by the aggregator,
-  a member outside the roster and an operator that didn't get a seat.
+  a member outside the roster and an operator that did not get a seat.
 
 ## Conventions
 
 - **Links into the code** look like [`Node::step`] and go to the line where that name is defined. CI
-  checks that each line still names it (chapter 17).
+  checks that each line still names it (chapter 7). In the chapters they are gathered at the end,
+  under "Read the code".
 - **Links into the playground** look like
   [A dealer cheats](https://theinterfold.github.io/ciphernode/playground/#scenario/dealer-cheats).
   Each opens the playground published with this book, which runs in the browser, sets up one
   scenario and pauses. In the explorer that a local playground serves (`cargo run -p e3-playground`,
   then its `/explorer/`), they open that playground instead.
-- **`D44`** means decision 44 of the decision log. Appendix A lists them all.
+- **`D44`** means decision 44 of the decision log. Appendix A lists them all. A cost that has no
+  decision number beside it is this book's own reading of the code.
 - **N, H and T** are a committee's size, its roster's size and its threshold.
-- **"The chain"** in a protocol chapter means the confirmed logs this node has read, in order,
-  together with the contract reads that complete them.
+- **"The chain"** means the confirmed logs that this node has read, in order, together with the
+  contract reads that complete them.
 - **"This node"** is the one whose code you are reading. **"A member"** is any node on the E3's
   committee, this one included.
 

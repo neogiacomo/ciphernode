@@ -15,6 +15,7 @@ function tabsWithContent() {
     step: null,
     e3: store.chain.length ? null : "No E3 yet",
     flight: store.flights.length ? null : "Nothing is in flight",
+    watch: view.scenario ? null : "Choose a scenario to see what to watch for",
   };
 }
 
@@ -28,6 +29,11 @@ function renderPanel() {
     button.tabIndex = chosen ? 0 : -1;
     if (chosen) $("panel").setAttribute("aria-labelledby", button.id);
     button.disabled = Boolean(empty[button.value]);
+    if (button.value === "watch") {
+      button.hidden = !view.scenario;
+      const done = view.observations.filter(Boolean).length;
+      button.textContent = view.scenario ? `Watch · ${done}/${view.scenario.watch.length}` : "Watch";
+    }
     button.title = empty[button.value] ?? "";
     if (button.value === "flight") {
       button.textContent = store.flights.length
@@ -39,15 +45,25 @@ function renderPanel() {
   const show = (nodes) => panel.replaceChildren(...nodes.filter((node) => node));
   if (view.tab === "e3") return show(e3Panel());
   if (view.tab === "flight") return show(flightPanel());
+  if (view.tab === "watch") {
+    const key = `watch:${store.run}:${view.scenario.id}:${view.observations.join(",")}`;
+    if (view.panelKey !== key) {
+      view.panelKey = key;
+      show(watchPanel());
+    }
+    return;
+  }
   // A step's page changes only as what it sent lands.
   const event = store.byId.get(view.selected);
   const landed = event ? consequences(event).length : 0;
   // What it sent that is still on its way, with when each is due, which a delay or an expedite
   // changes; and the lane's steps around it, which its arrows go to.
-  const flights = event ? store.flights.filter((f) => f.cause === event.id) : [];
+  const logs = new Set(event?.facts?.map(readKey));
+  const flights = event ? store.flights.filter((f) => f.cause === event.id || (f.log && logs.has(readKey(f)))) : [];
   const pending = flights.map((f) => `${f.id}@${f.due}`).join(",");
   const around = event ? `${neighbour(event.id, -1, true)}~${neighbour(event.id, 1, true)}` : "";
-  const key = `${store.run}:${view.selected}:${landed}:${pending}:${around}`;
+  const reads = event?.log ? store.logs.get(readKey(event)).reads.length : 0;
+  const key = `${store.run}:${view.selected}:${landed}:${pending}:${around}:${reads}`;
   if (view.panelKey === key) return;
   const same = view.panelKey?.startsWith(`${store.run}:${view.selected}:`);
   const scroll = panel.scrollTop;
@@ -78,9 +94,10 @@ function introPanel() {
   return [
     el("h2", null, "One step at a time"),
     p(
-      "Press Step to deliver the next thing in flight, or Play. Click a row to read that step: what the node took in, what it did, and why.",
+      "One encrypted computation is called an E3. A committee makes its public key together, then decrypts the result. Press Step to deliver the next item, or choose a scenario to follow.",
       "lede",
     ),
+    p("Click a row to see why it happened, what changed at that node, and what it is waiting for."),
     actions,
     el("h3", "eyebrow", "Marks"),
     legendList(),
@@ -93,6 +110,7 @@ function section(id, title, hint, children) {
   const details = el("details", "section");
   details.open = view.sections.has(id);
   details.addEventListener("toggle", () => {
+    if (!details.isConnected) return;
     if (details.open) view.sections.add(id);
     else view.sections.delete(id);
   });
@@ -118,11 +136,22 @@ function readMore(...links) {
   return node;
 }
 
+function labelCode({ kind, name }) {
+  if (kind === "read") return "ReadEligibility";
+  const variant = variantName(kind);
+  return name === variant ? name : `${variant} ${name}`;
+}
+
+function codeTag(name) {
+  return el("code", "event-code", `(${name})`);
+}
+
 function header(title, event) {
   const head = el("div", "step-head");
+  const when = [`${fmt(event.at)} s`, event.e3 !== null ? `E3 ${event.e3}` : null, PART_NAMES[event.part]];
   head.append(
     el("h2", null, title),
-    el("span", "when", `${fmt(event.at)} s${event.e3 !== null ? ` · E3 ${event.e3}` : ""}`),
+    el("span", "when", when.filter(Boolean).join(" · ")),
   );
   const nav = el("div", "nav-row");
   const navButton = (text, id, hint) => {
@@ -138,7 +167,7 @@ function header(title, event) {
     navButton("▶", neighbour(event.id, 1, true), "The lane's step after"),
     navButton("What sent it", event.cause ?? null, "The row that sent what this one delivered"),
   );
-  return [head, nav, el("p", "story", event.summary)];
+  return [head, nav, p(event.summary, "story")];
 }
 
 function eventPanel(event) {
@@ -161,7 +190,7 @@ function eventPanel(event) {
       return [
         ...header(`${operatorName(event.lane)} · lost`, event),
         causeLine(event),
-        p(
+        event.input.kind === "tx" ? p("The call never reached the contracts, so there is no chain log for it.", "muted") : p(
           "Gossip has no delivery receipt. The sender sends a message again, now and then, while it is still useful; a node that missed it gets another chance only that way.",
           "muted",
         ),
@@ -201,7 +230,7 @@ const ADMISSION_TEXT = {
 
 /// Where items went, one line for each outcome: the rows that took them, the ones still in
 /// flight, and the ones that went nowhere.
-function fates(items) {
+function fates(items, delivered = "Delivered to ") {
   const outcomes = { delivered: [], refused: [], lost: [] };
   const flying = [];
   let gone = 0;
@@ -226,7 +255,7 @@ function fates(items) {
     });
     lines.push(node);
   };
-  rows("Delivered to ", outcomes.delivered);
+  rows(delivered, outcomes.delivered);
   rows("Refused by ", outcomes.refused);
   rows("Lost on the way to ", outcomes.lost);
   if (flying.length) {
@@ -245,19 +274,16 @@ function effectList(effects, deadline) {
   const list = el("ul", "effects");
   for (const effect of effects) {
     const item = el("li", `effect ${effect.kind}`);
-    const what = el("span", "what");
-    what.append(
-      el("b", null, `${deadline ? "⏱ " : ""}${FX_WORDS[effect.kind] ?? effect.kind}`),
-      ` ${effect.name}`,
-    );
+    const what = el("span", "what", `${deadline ? "⏱ " : ""}${effect.words}`);
+    what.append(" ", codeTag(labelCode(effect)));
+    what.title = `Entry ${effect.key}: ${effect.detail}`;
     const outcomes = fates(effect.items);
     if (effect.lost.length) {
       const lanes = effect.lost.map((n) => `op ${n}`).join(", ");
       outcomes.push(el("span", "sub", `Lost on the way to ${lanes}`));
     }
     if (effect.status === "held") outcomes.push(el("span", "sub", "Held in the outbox"));
-    item.append(el("span", "key", effect.key), what);
-    if (effect.detail) item.append(el("span", "sub", effect.detail));
+    item.append(what);
     item.append(...outcomes);
     list.append(item);
   }
@@ -265,15 +291,14 @@ function effectList(effects, deadline) {
 }
 
 function outboxList(entries) {
-  if (!entries.length) return p("Empty: nothing is owed.", "muted");
+  if (!entries.length) return p("No unfinished work in its outbox.", "muted");
   const list = el("ul", "outbox");
   for (const entry of entries) {
     const item = el("li");
-    item.append(
-      el("span", "muted", entry.key),
-      el("span", null, `${FX_WORDS[entry.kind] ?? entry.kind} ${entry.name}`),
-      el("span", "state", entry.state),
-    );
+    item.title = `Entry ${entry.key}: ${labelCode(entry)}\n${entry.detail}`;
+    const state = { recovered: "waits for catch-up", held: "held back", stopped: "node down", running: "in progress" };
+    const scope = store.chain.length > 1 ? `E3 ${entry.e3}: ` : "";
+    item.append(el("span", null, scope + entry.words), el("span", "state", state[entry.state]));
     list.append(item);
   }
   return list;
@@ -288,39 +313,40 @@ function abandonedList(abandoned) {
   ]);
 }
 
-function phaseChange(event) {
-  if (event.before === event.after) return null;
-  const change = el("div", "phase-change");
-  change.append(
-    el("span", null, event.before ?? "nothing yet"),
-    el("span", "arrow", "→"),
-    el("b", null, event.after ?? "let the E3 go"),
-  );
-  return change;
-}
-
 function stepPanel(event) {
   const nodes = header(`op ${event.lane} · step ${event.seq}`, event);
-  nodes.push(phaseChange(event));
+  nodes.push(stateBlock(event));
 
   const input = [];
-  const what = el("p");
-  what.append(el("b", null, `${event.input.kind.replace("_", " ")} ${event.input.name}`));
-  if (event.input.from) what.append(` from op ${event.input.from}`);
+  const what = p(event.input.words);
+  what.append(" ", codeTag(labelCode(event.input)));
+  what.title = event.input.detail;
   input.push(what);
-  if (event.input.detail) input.push(p(event.input.detail, "muted"));
   input.push(causeLine(event));
+  const log = store.logs.get(readKey(event));
+  const reads = log?.reads ?? [];
+  if (log && event.cause !== log.source.id) {
+    input.push(line("Its reader caught up with a fact logged by ", goto(log.source.id, `the chain at ${fmt(log.source.at)} s`), "."));
+  }
+  if (reads.length > 1) {
+    const links = line("Reads of this chain fact: ");
+    reads.forEach((read, i) => {
+      if (i) links.append(", ");
+      links.append(goto(read.id, `${operatorName(read.lane)} at ${fmt(read.at)} s`));
+    });
+    input.push(links);
+  }
   if (event.admission) {
     input.push(
       p(
-        `Admission, before the journal: ${event.admission}: ${ADMISSION_TEXT[event.admission] ?? ""}`,
+        `Before recording a peer's message, the node checks whether it can use it: ${ADMISSION_TEXT[event.admission] ?? event.admission}`,
       ),
     );
   }
   if (event.answers) {
-    input.push(p(`It answers outbox entry ${event.answers}, which ends in this same commit.`));
+    input.push(p(`This answer finishes work the node recorded earlier (outbox entry ${event.answers}).`));
   }
-  nodes.push(section("input", "What came in", event.input.name, input));
+  nodes.push(section("input", "What came in", null, input));
 
   const count = event.deadlines.length + event.effects.length;
   const effects = [];
@@ -331,69 +357,152 @@ function stepPanel(event) {
     );
   }
   if (event.effects.length) effects.push(effectList(event.effects, false));
-  if (!count) effects.push(p("Nothing. The node waits for something else.", "muted"));
-  nodes.push(section("effects", "What it did", count ? `${count}` : "nothing", effects));
+  if (!count) effects.push(p("It asked for no new work.", "muted"));
+  nodes.push(section("effects", "What it asked for and where it went", `${count}`, effects));
 
   const engine = [
     p(
-      `One transaction: the input with its time, ${count} effect${count === 1 ? "" : "s"} into the outbox${event.answers ? `, the end of entry ${event.answers}` : ""}${event.snapshot ? ", and a snapshot of the whole state" : ""}. Only then do the effects run.`,
+      `The node writes the input and its time in the journal. In the same write it records ${count ? `${count} request${count === 1 ? "" : "s"} for work in its outbox` : "that no new work was requested"}${event.answers ? ` and closes the request this input answers (${event.answers})` : ""}. Only after that write succeeds can new work start.`,
     ),
     p(
       event.snapshot
-        ? "The snapshot replaced the journal before it; a restart now starts here."
-        : `${event.since_snapshot} journal entr${event.since_snapshot === 1 ? "y" : "ies"} after the latest snapshot (one every ${store.setup?.snapshot_every ?? "?"} steps): a restart replays ${event.since_snapshot === 1 ? "it" : "them"}.`,
+        ? "The same write saved a snapshot: a copy of the state at this step. A restart can start here."
+        : `A restart here would replay ${event.since_snapshot} recorded input${event.since_snapshot === 1 ? "" : "s"}${event.seq === event.since_snapshot ? " from the start" : " after the latest snapshot"}.`,
       "muted",
     ),
   ];
   if (event.stopped.length) {
     engine.push(
       p(
-        `No longer owed after this step, so the runtime stopped them: ${event.stopped.join(", ")}.`,
+        `This step made earlier work unnecessary. The node stopped these outbox entries: ${event.stopped.join(", ")}.`,
       ),
     );
   }
-  engine.push(el("span", "eyebrow", `Outbox after the step (${event.outbox.length})`));
-  engine.push(outboxList(event.outbox));
-  nodes.push(section("engine", "The engine", `step ${event.seq}`, engine));
-
-  nodes.push(section("state", "The node's state", null, [stateBlock(event)]));
+  nodes.push(section("engine", "What survives a restart", "engine notes", engine));
   const links = [event.input.link];
   for (const effect of [...event.deadlines, ...event.effects]) links.push(effect.link);
   nodes.push(readMore(...links, BOOK.step, BOOK.commit));
   return nodes;
 }
 
+/// Inspect only the selected journal entry. Redrawing its panel shares the read; selecting
+/// another row or replaying a run cannot put an older answer in the new card.
 function stateBlock(event) {
-  const holder = el("div");
-  const button = el("button", "btn", `Show op ${event.lane}'s state after this step`);
-  button.type = "button";
-  const render = (data) => {
-    holder.replaceChildren(
-      p(
-        `Rebuilt by replaying op ${data.operator}'s journal up to step ${data.seq}, as a restart would.`,
-        "muted",
-      ),
-      tree(data.state),
-    );
+  const card = el("section", "state-card");
+  card.append(el("h3", null, `op ${event.lane} after this step`), p("Reading its journal…", "muted"));
+  const url = `api/inspect?event=${event.id}&run=${store.run}`;
+  const read = async (raw) => {
+    const reply = await world(`${url}&raw=${raw ? 1 : 0}`);
+    const data = await reply.json();
+    if (!reply.ok) throw new Error(data.error || "The journal could not be read.");
+    return data;
   };
-  button.addEventListener("click", async () => {
-    button.disabled = true;
-    const run = store.run;
-    try {
-      const response = await world(`api/inspect?event=${event.id}&run=${run}`);
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
-      if (run !== store.run) return;
-      view.inspection = { id: event.id, data };
-      render(data);
-    } catch (error) {
-      button.disabled = false;
-      toast(error.message || "The state is not available.", true);
+  if (!view.inspection || view.inspection.id !== event.id) {
+    view.inspection = { id: event.id, result: read(false), raw: false, full: null };
+  }
+  const reading = view.inspection;
+  reading.result.then((data) => {
+    if (view.inspection !== reading || !card.isConnected) return;
+    card.replaceChildren(el("h3", null, `op ${event.lane} after this step`));
+    const current = data.facts.filter((f) => f.name === "This node" || f.name === "It wakes up");
+    const holdings = data.facts.filter((f) => !current.includes(f));
+    const stepNumber = event.part?.match(/^dkg-(\d)$/)?.[1];
+    const relevant = holdings.filter((f) => stepNumber
+      ? f.group === "dkg" && f.name.startsWith(`${stepNumber} · `)
+      : f.group === event.part || (f.group === "accusations" && event.part === "accusation"));
+    const held = (relevant.length ? relevant : holdings).slice(0, 2);
+    const rest = holdings.filter((f) => !held.includes(f));
+    const changed = data.facts.filter((f) => f.was !== null);
+    card.append(factList(current));
+    if (held.length) card.append(el("h4", null, "What it holds"), factList(held));
+    card.append(el("h4", null, "Still owed by this node"), outboxList(event.outbox));
+    card.append(el("h4", null, "Changed in this step"));
+    const changes = [
+      ...changed.map((f) => ({ ...f, note: f.was ? `Was: ${f.was}` : "New in this step" })),
+      ...data.removed.map((f) => ({ name: f.name, value: "No longer held", note: `Was: ${f.value}` })),
+    ];
+    const pending = new Set(event.outbox.map((entry) => entry.key));
+    const opened = [...event.deadlines, ...event.effects].filter((effect) => pending.has(effect.key));
+    const work = [];
+    if (opened.length) work.push(`${opened.length} new ${opened.length === 1 ? "request is" : "requests are"} still open`);
+    if (event.answers) work.push(`this answer closed entry ${event.answers}`);
+    if (event.stopped.length) work.push(`stopped work it no longer owes: ${event.stopped.join(", ")}`);
+    if (work.length) changes.push({ name: "Its outbox", value: work.join("; ") });
+    if (changes.length) {
+      card.append(factList(changes.slice(0, 3)));
+      if (changes.length > 3) card.append(section("more-changes", "Other changes", `${changes.length - 3}`, [factList(changes.slice(3))]));
+    } else {
+      card.append(p("None of these state facts changed.", "muted"));
     }
+    if (rest.length) card.append(section("holdings", "Other facts it holds", `${rest.length}`, [factList(rest)]));
+    const raw = el("button", "btn");
+    raw.type = "button";
+    const dump = el("div");
+    const setRaw = async (open) => {
+      reading.raw = open;
+      raw.textContent = open ? "Hide raw state" : "Show raw state";
+      raw.setAttribute("aria-expanded", String(open));
+      dump.replaceChildren();
+      if (!open) return;
+      dump.append(p("Reading the raw state…", "muted"));
+      try {
+        reading.full ??= read(true);
+        const { state } = await reading.full;
+        if (reading.raw && card.isConnected) dump.replaceChildren(tree(state));
+      } catch (error) {
+        reading.full = null;
+        if (reading.raw && card.isConnected) {
+          setRaw(false);
+          dump.append(p(error.message, "muted"));
+        }
+      }
+    };
+    raw.addEventListener("click", () => setRaw(!reading.raw));
+    setRaw(reading.raw);
+    card.append(raw, dump);
+  }).catch((error) => {
+    if (view.inspection !== reading || !card.isConnected) return;
+    const retry = el("button", "btn", "Read the state again");
+    retry.addEventListener("click", () => {
+      view.inspection = null;
+      card.replaceWith(stateBlock(event));
+    });
+    card.replaceChildren(p(error.message), retry);
   });
-  holder.append(button);
-  if (view.inspection?.id === event.id) render(view.inspection.data);
-  return holder;
+  return card;
+}
+
+function factList(facts) {
+  const list = el("dl", "state-facts");
+  for (const fact of facts) {
+    const value = el("dd", null, fact.value);
+    if (fact.note) value.append(el("small", null, fact.note));
+    list.append(el("dt", null, fact.name), value);
+  }
+  return list;
+}
+
+function watchPanel() {
+  const scenario = view.scenario;
+  const list = el("ol", "checklist");
+  scenario.watch.forEach((item, index) => {
+    const event = store.byId.get(view.observations[index]);
+    const row = el("li", event ? "seen" : "");
+    const status = el("span", "check", event ? "✓" : "○");
+    status.setAttribute("aria-label", event ? "Observed" : "Not yet observed");
+    const links = el("div", "check-links");
+    if (event) links.append(goto(event.id, `${operatorName(event.lane)} at ${fmt(event.at)} s`));
+    links.append(book(item.link));
+    row.append(status, el("span", null, item.text), links);
+    list.append(row);
+  });
+  return [
+    el("span", "eyebrow", "Watch for · E3 1"),
+    el("h2", null, scenario.title),
+    p(scenario.text, "lede"),
+    p("A check appears when a delivery records it. Open the time for that row, or the book for the rule."),
+    list,
+  ];
 }
 
 const KEY_FIELDS =
@@ -427,23 +536,43 @@ function tree(text) {
   return root;
 }
 
+/// A restart replaces an unread delivery. Attribute both the replacement and its eventual
+/// journal entry to the original chain fact, without changing which event queued the work.
+function loggedFacts(facts) {
+  const rows = [];
+  for (const fact of facts) {
+    const what = p(fact.phrase);
+    what.append(" ", codeTag(fact.name));
+    what.title = fact.detail;
+    const key = readKey(fact);
+    const seen = store.logs.get(key).reads;
+    const flying = store.flights.filter((f) => f.log && readKey(f) === key);
+    const items = [...seen.map((read) => read.item), ...flying.map((f) => f.id)];
+    const reads = el("p", "fates");
+    reads.append(...fates(items, "Read by "));
+    const lanes = new Set([...seen, ...flying].map((e) => e.lane));
+    const waiting = store.operators.filter((op) => !lanes.has(op.number)).map((op) => operatorName(op.number));
+    if (waiting.length) reads.append(el("span", "sub", `Still to read it: ${waiting.join(", ")}`));
+    rows.push(what, reads);
+  }
+  return rows;
+}
+
 function txPanel(event) {
   if (event.setup) {
-    const facts = el("ul", "list");
-    for (const fact of event.facts) facts.append(el("li", null, `${fact.name} · ${fact.detail}`));
     return [
       el("h2", null, "The registry, at time 0"),
-      el("p", "story", event.summary),
+      p(event.summary, "story"),
       p(
         "Before any request, the chain lists the operators: each active, with its tickets, its own bond owner, and enabled; and the slashing manager and vote validity that each request snapshots. Every node builds its copy of the registry from these facts.",
         "muted",
       ),
-      section("facts", "Facts", `${event.facts.length}`, [facts]),
+      section("facts", "Facts", `${event.facts.length}`, loggedFacts(event.facts)),
       readMore(BOOK.registry),
     ];
   }
   const nodes = header(`Chain · block ${fmt(event.at)}`, event);
-  const call = [line(el("b", null, `${event.from} → ${event.name}`), ` · ${event.detail}`)];
+  const call = [p(`From ${event.from}: ${event.detail}.`), line("In the code: ", el("code", null, event.name))];
   call.push(causeLine(event));
   if (!event.accepted) {
     call.push(
@@ -453,16 +582,9 @@ function txPanel(event) {
       ),
     );
   }
-  nodes.push(section("call", "The call", event.name, call));
+  nodes.push(section("call", "The call", null, call));
   if (event.facts.length) {
-    const logged = [];
-    for (const fact of event.facts) {
-      logged.push(line(el("b", null, fact.name), ` · ${fact.detail}`));
-      const reads = el("p", "fates");
-      reads.append(...fates(fact.items));
-      logged.push(reads);
-    }
-    nodes.push(section("effects", "What the chain logged", `${event.facts.length}`, logged));
+    nodes.push(section("effects", "What the chain logged", `${event.facts.length}`, loggedFacts(event.facts)));
   }
   nodes.push(readMore(event.link, ...event.facts.map((fact) => fact.link), BOOK.chain));
   return nodes;
@@ -519,7 +641,7 @@ function e3Panel() {
   const nodes = [
     el("h2", null, `E3 ${request.e3}`),
     p(
-      `${request.size} committee: N ${request.n} members, H ${request.h} in the roster, T ${request.t} + 1 shares to decrypt.`,
+      `${request.size} committee: ${request.n} members, ${request.h} dealers in the roster, ${request.t + 1} shares needed to decrypt.`,
       "lede",
     ),
   ];
@@ -605,7 +727,8 @@ function flightPanel() {
       el("b", null, flightText(picked)),
       ` → ${operatorName(picked.lane)}, due ${fmt(picked.due)}`,
     );
-    bar.append(what, p(picked.detail, "muted"));
+    what.title = `${picked.name}: ${picked.detail}`;
+    bar.append(what);
     if (picked.actions.length) bar.append(flightActions(picked));
     else bar.append(p("Nothing to do with this one: it is the node's own.", "muted"));
   } else {

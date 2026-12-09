@@ -33,8 +33,8 @@ SCENARIO_LINK = re.compile(re.escape(PLAYGROUND_URL) + r"#scenario/([\w-]+)")
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)$")
 PLAYGROUND_PAGE = ROOT / "playground/web/app.js"
 GUIDE = HERE / "guide.js"
-# The playground's links to a section of the book: `link("08-dkg", "2-shares", …)` in its view of
-# the protocol, and `["08-dkg", "2-shares", …]` in its page.
+# The playground's links to a section of the book: `link("03-the-protocol", "2-shares", …)` in its
+# view of the protocol, and `["03-the-protocol", "2-shares", …]` in its page.
 SECTION_LINK = re.compile(r'(?:link\(|\[)\s*"(readme|\d\d-[\w-]+|appendix-[\w-]+)",\s*"([\w-]+)",')
 SECTION_LINKERS = [ROOT / "playground/src/view.rs", PLAYGROUND_PAGE]
 

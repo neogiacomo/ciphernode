@@ -22,10 +22,7 @@ function focusRow(matches) {
 }
 
 function newestRow() {
-  const last = view.rows[view.rows.length - 1];
-  if (!last) return null;
-  reveal(last.event.id, "auto");
-  return view.rowEls.get(last.event.id) ?? null;
+  return focusRow(() => true);
 }
 
 const isStep = (name, kind) => (e) =>
@@ -58,7 +55,7 @@ const DASHBOARD_TOUR = [
   {
     title: "A committee in your browser",
     text: [
-      "Each operator here runs the v2 node's real machine and engine. Everything between them waits in flight until you deliver it: gossip, job results, signatures, calls to the chain, timers.",
+      "One encrypted computation is an E3. A committee makes a public key together and later decrypts the result. You deliver each message, job result and chain fact to the node that needs it.",
       "This tour shows what each part of the page is for. It takes two minutes, and you can leave it at any time.",
     ],
   },
@@ -84,18 +81,17 @@ const DASHBOARD_TOUR = [
   },
   {
     target: newestRow,
-    title: "One row per delivery",
+    title: "Read a delivery",
     text: [
-      "The row you just delivered. Its mark says what came in. After the arrow, what the node did in that step: run a job, sign, gossip, call the chain. ×2 means it did that twice.",
-      "Hover a row to read it in plain words.",
+      "The label is the event name from the code. Click the row to read what happened. Click a heading to fold a protocol step or see who read a chain fact.",
     ],
   },
   {
     target: "#heads",
     title: "One lane per operator",
     text: [
-      "The chain is on the left, then one card per operator. Its badge is its party in the focused E3: P0 aggregates, and a dash means the lottery left it out. The dot says whether it is up.",
-      "The track shows where the node is: ticket, key, shares, roster, keyshare, decryption, done. Once the committee is chosen, the lanes follow party order.",
+      "The chain is on the left, then one card per operator. Its badge is its place in the focused E3’s committee: P0 is first to aggregate. A dash means the lottery left it out. The dot says whether the node is up.",
+      "The track shows where the node is now, from ticket to decryption. Once the committee is chosen, the lanes follow party order.",
     ],
   },
   {
@@ -115,12 +111,12 @@ const DASHBOARD_TOUR = [
   {
     target: "#inspector",
     before: async () => {
-      const last = view.rows[view.rows.length - 1];
-      if (last) select(last.event.id);
+      const last = store.events.findLast(visible);
+      if (last) select(last.id);
     },
     title: "The inspector",
     text: [
-      "Click a row to read its step here: a summary first, then what came in, what the node did, what the engine committed, and the node's state. The folded parts stay as you leave them.",
+      "Click a row for the story. The card shows what the node held and owed just after that delivery, what changed, and its next wake-up. Open the details for the raw state, the work it asked for and the record it would survive a restart with.",
     ],
   },
   {
@@ -143,14 +139,14 @@ const DASHBOARD_TOUR = [
     target: ".focus",
     title: "The focused E3",
     text: [
-      "View picks the E3 the page follows, and shows the phase it is in on chain: Requested, DKG, FHE Computation, then Decryption, which ends with the result published. Click it for the E3's timeline. Request more E3s with + E3 in the chain's lane.",
+      "View picks the E3 the page follows: selection, key generation, encrypted computation, then decryption. Click the phase for the E3's timeline. Request more E3s with + E3 in the chain's lane.",
     ],
   },
   {
     target: "#scenario-button",
     title: "Scenarios",
     text: [
-      "Ready-made experiments: a crash, a cheating dealer, a stalled key publisher, a split network, slow proofs, and more. Each starts a new world and sets the scene.",
+      "Each scenario starts a new world and opens Watch. Its checklist links each observation to a real delivery and to the section of the book that explains it.",
     ],
   },
   {
@@ -181,7 +177,7 @@ const E3_TOUR = [
   {
     title: "One E3, from request to plaintext",
     text: [
-      "This part starts a new world: four operators and a Minimum committee, so N = 3 members, H = 2 dealers in the roster, and T + 1 = 2 shares to decrypt. The network and timing are set back to the plain ones.",
+      "This part starts a new world with four operators. The lottery seats three, two dealers contribute to the key, and two decryption shares recover the plaintext. This is the Minimum committee size.",
       "At each phase it stops, selects the row where the phase happens, and the inspector tells that step.",
     ],
     next: "Start",
@@ -214,23 +210,23 @@ const E3_TOUR = [
     target: () => focusRow(isCall("FinalizeCommittee")),
     title: "The committee",
     text: [
-      "After the ticket deadline, the node first in turn calls finalizeCommittee, and the contracts take the N best tickets. From here the lanes follow party order: party 0 first.",
+      "After tickets close, the first node in turn asks the contracts to choose the committee. The three best tickets win. The lanes now follow committee order: party 0 first.",
     ],
     link: BOOK.finalize,
   },
   {
     before: () => until({ kind: "step", input: "EncryptionKey", source: "peer" }),
     target: () => focusRow(isStep("EncryptionKey", "peer")),
-    title: "8.1 · Encryption keys",
+    title: "DKG 1 · Encryption keys",
     text: [
-      "Each member makes a BFV key with its C0 proof, has the operator key sign it, and gossips it. The others fetch its blobs and check it: this is one of those checks starting.",
+      "The members now make a committee key together. This is distributed key generation (DKG). First each member makes an encryption key and proves it was made correctly. The others fetch the key and its proof and check them.",
     ],
     link: BOOK.keys,
   },
   {
     before: () => until({ kind: "step", input: "SharesChecked" }),
     target: () => focusRow(isStep("SharesChecked")),
-    title: "8.2 · Shares",
+    title: "DKG 2 · Shares",
     text: [
       "Each member deals shares of its secret to every other member, encrypted to their keys, with proofs C1 to C3. Each recipient checks what it was dealt.",
     ],
@@ -239,25 +235,25 @@ const E3_TOUR = [
   {
     before: () => until({ kind: "step", input: "Roster", source: "announced" }),
     target: () => focusRow(isStep("Roster", "announced")),
-    title: "8.3 and 8.4 · Ready, then the roster",
+    title: "DKG 3 and 4 · Ready, then the roster",
     text: [
-      "Members report the dealers they verified. Party 0, the aggregator, proposes the roster of H dealers whose shares make the key, and every member accepts the same one.",
+      "Members report the dealers they verified. Party 0 acts for the committee: it is the aggregator. It proposes the roster, the two dealers whose shares will make the key. Each member checks the proposal for itself.",
     ],
     link: BOOK.roster,
   },
   {
     before: () => until({ kind: "stage", e3: 1, stage: "KeyPublished" }),
     target: () => focusRow(isCall("PublishCommittee")),
-    title: "8.5 to 8.8 · The committee key",
+    title: "DKG 5 to 8 · The committee key",
     text: [
-      "Roster members make their decryption keys and send keyshares and proof folds. The aggregator sums the public key, proves it, and publishes it. The chain's KeyPublished ends the DKG.",
+      "Each roster member keeps its own secret key share. It sends its share of the public key and folds its proofs into one. The aggregator adds up the public contributions and publishes the committee key with its proof.",
     ],
     link: BOOK.committeeKey,
   },
   {
     before: () => until({ kind: "stage", e3: 1, stage: "CiphertextReady" }),
     target: () => focusRow(isCall("PublishCiphertext")),
-    title: "FHE Computation",
+    title: "Encrypted computation",
     text: [
       "The requester computes on inputs encrypted under the committee key, outside the committee, and publishes the ciphertext. The gap before this row is that computation.",
     ],
@@ -268,7 +264,7 @@ const E3_TOUR = [
     target: () => focusRow(isStep("PlaintextMade")),
     title: "Decryption",
     text: [
-      "Roster members fetch the ciphertext and make decryption shares, with C6 proofs. The aggregator checks T + 1 of them and combines the plaintext, with C7.",
+      "Roster members fetch the ciphertext and use their secret key shares to make decryption shares. The aggregator checks two shares and combines them to recover the plaintext. It proves that it combined them correctly.",
     ],
     link: BOOK.plaintext,
   },

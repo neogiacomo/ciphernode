@@ -25,8 +25,7 @@
         ><span class="version">v2 · playground</span>
       </div>
       <p class="tagline">
-        Every operator runs the real machine and engine. Everything between them waits in flight
-        until you deliver it.
+        A committee makes a key, then decrypts a result. Step through its decisions.
       </p>
       <div class="masthead-tools">
         <button
@@ -72,6 +71,7 @@
           <button id="tab-flight" type="button" role="tab" value="flight" aria-controls="panel">
             In flight
           </button>
+          <button id="tab-watch" type="button" role="tab" value="watch" aria-controls="panel" hidden>Watch</button>
         </nav>
         <div id="panel" class="panel" role="tabpanel"></div>
       </aside>
@@ -263,14 +263,26 @@
       <div class="help-inner">
         <h2>How to read this</h2>
         <p>
-          Each column is a lane: the chain on the left, then one operator per column, in party
-          order once the committee is chosen. Time runs down. Each row is one thing delivered: an
-          input that a node's engine applied in one step, or a call that landed on the chain.
+          One encrypted computation is an <b>E3</b>. Operators take part through their nodes.
+          Each column is a lane: the chain on the left, then the operators. Time runs down.
+          Each row shows the event name from the code. Select it to see what happened and why.
         </p>
         <p>
-          An operator's card shows its party badge in the focused E3 (P0 aggregates, a dash means
-          the lottery left it out), whether it is up, and a track of where it is: ticket, key,
-          shares, roster, keyshare, decryption, done. The console at the bottom holds every
+          First comes selection. The committee then makes a public key together: distributed key
+          generation (DKG), in eight steps. Click a heading to fold all rows of that step. Steps
+          can overlap; deliveries stay in time order. Repeated reads of one chain fact share a
+          heading. Open it for each operator's read, its time and its wires.
+        </p>
+        <p>
+          A member that deals shares is a <b>dealer</b>. The dealers whose shares make the key
+          are the <b>roster</b>. One member acts for the committee, for example to publish its
+          key: the <b>aggregator</b>. An operator's badge gives its place in committee order.
+          P0 is first to aggregate; a dash means the lottery left it out.
+        </p>
+        <p>
+          Each lane card shows where its node is now. Select an earlier step for what it held,
+          the work it still owed (its <b>outbox</b>), and when it expected to wake up <em>then</em>.
+          The console at the bottom holds every
           control, in three groups: Deliver (Step, Play and its speed, Run to), View (the focused
           E3, its phase, and Follow) and World (Scenarios, Settings, Start over). With Follow on,
           the board scrolls to each delivery and its node's card flashes. A greyed-out key can do
@@ -279,16 +291,16 @@
           colleague's playground.
         </p>
         <p>
-          An E3 goes through four phases on chain: Requested, until its committee is chosen; DKG,
-          until its key is published; FHE Computation, until the ciphertext is published; and
-          Decryption, until the result is published. Complete is the four together. The chain's lane
+          An E3 goes through four phases on chain: selection, key generation, computation on the
+          encrypted inputs, and decryption. Complete means the plaintext was published. The chain's lane
           and View show the phase the focused E3 is in: click it in View for how long each took.
         </p>
         <div id="legend" class="legend"></div>
         <p>
           Lines join a row to the row that sent what it delivered. Dashed lines end at the bottom:
           they are still in flight, and wait in the band below the lanes. Click one there to
-          hurry, delay, duplicate or drop it. Click a row to read the step in the inspector. Click
+          hurry, delay, duplicate or drop it. Scenarios open a Watch checklist: each check links
+          to the row where it happened and the book section that explains it. Click
           an operator's name for its faults and its own settings, and + E3 in the chain's lane to
           request another E3. Settings holds the network, the timing, the terms of new E3s and the
           world to start.

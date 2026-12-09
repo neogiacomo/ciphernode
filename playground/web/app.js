@@ -1,8 +1,8 @@
 "use strict";
 
 // The playground's page. The world lives elsewhere; this page draws it and sends commands.
-// Each column is a lane (the chain, then one per operator), time runs down, and each row is one
-// thing the world delivered. Wires join a row to the row that sent what it delivered.
+// Each column is a lane. Time runs down, including when two steps of the protocol overlap.
+// Wires join individual deliveries, which keep their IDs when a heading hides their rows.
 //
 // The page's scripts share one scope: this one draws the lanes and holds the state,
 // inspector.js fills the panel on the right, settings.js the settings drawer, tour.js the tour.
@@ -53,7 +53,6 @@ const SILENT =
   WORLD === "browser"
     ? "The world in this page stopped. Reload the page to start a new one."
     : "The playground does not answer. Is e3-playground still running?";
-const ROW_H = 26;
 const GAP_H = 18;
 const TIME_W = 66;
 const MIN_LANE = 150;
@@ -66,10 +65,10 @@ const GAP_SECS = 60;
 /// An E3's life on chain in four phases, each from one of its stages to the next. Complete is not
 /// a phase: Decryption ends with the result published, and the E3's total is the four together.
 const PHASES = [
-  { name: "Requested", from: "Requested", to: "CommitteeFinalized", ends: "committee chosen" },
-  { name: "DKG", from: "CommitteeFinalized", to: "KeyPublished", ends: "key published" },
+  { name: "Selection", from: "Requested", to: "CommitteeFinalized", ends: "committee chosen" },
+  { name: "Key generation", from: "CommitteeFinalized", to: "KeyPublished", ends: "key published" },
   {
-    name: "FHE Computation",
+    name: "Encrypted computation",
     from: "KeyPublished",
     to: "CiphertextReady",
     ends: "ciphertext published",
@@ -78,44 +77,64 @@ const PHASES = [
 ];
 const PHASE_NAMES = PHASES.map((phase) => phase.name);
 
+const PART_NAMES = {
+  selection: "Selection",
+  "dkg-1": "DKG 1 · Encryption keys",
+  "dkg-2": "DKG 2 · Dealing shares",
+  "dkg-3": "DKG 3 · Ready reports",
+  "dkg-4": "DKG 4 · The roster",
+  "dkg-5": "DKG 5 · Each member’s secret key share",
+  "dkg-6": "DKG 6 · Shares of the public key",
+  "dkg-7": "DKG 7 · Folding each member’s proofs into one",
+  "dkg-8": "DKG 8 · The committee key",
+  decryption: "Decryption",
+  accusation: "Accusations",
+  end: "Letting go",
+};
+
 /// Sections of the book that explain what the page shows, beside the ones the server sends with
 /// each value.
 const BOOK = {
-  step: ["03-the-machine", "one-step", "3 · One step"],
-  effects: ["03-the-machine", "effects", "3 · Effects"],
-  commit: ["04-durability", "one-step-one-transaction", "4 · One step, one transaction"],
-  outbox: ["04-durability", "the-outbox", "4 · The outbox"],
-  restart: ["04-durability", "a-restart", "4 · A restart"],
-  crash: ["04-durability", "what-a-crash-costs", "4 · What a crash costs"],
-  selection: ["06-selection", "from-request-to-ticket", "6 · From request to ticket"],
-  finalize: ["06-selection", "after-the-ticket-deadline", "6 · After the ticket deadline"],
-  draining: ["06-selection", "draining", "6 · Draining"],
-  registry: ["06-selection", "the-nodes-copy-of-the-registry", "6 · The node's registry"],
-  rule: ["07-messages", "one-rule-decides-what-happens-to-a-message", "7 · One rule decides"],
-  admission: ["07-messages", "admission-who-may-say-what", "7 · Admission"],
-  hold: ["07-messages", "the-hold-waiting-for-the-chain", "7 · The hold"],
-  fetching: ["07-messages", "fetching-the-blobs", "7 · Fetching the blobs"],
-  resend: ["07-messages", "sending-again", "7 · Sending again"],
-  dkg: ["08-dkg", "the-eight-steps", "8 · The eight steps"],
-  keys: ["08-dkg", "1-encryption-key", "8.1 · Encryption key"],
-  shares: ["08-dkg", "2-shares", "8.2 · Shares"],
-  ready: ["08-dkg", "3-ready", "8.3 · Ready"],
-  roster: ["08-dkg", "4-the-roster", "8.4 · The roster"],
-  committeeKey: ["08-dkg", "8-the-committee-key", "8.8 · The committee key"],
-  failover: ["08-dkg", "failover", "8 · Failover"],
-  decryption: ["09-decryption", "where-it-starts", "9 · Where it starts"],
-  plaintext: ["09-decryption", "what-the-aggregator-checks", "9 · What the aggregator checks"],
-  accusations: ["10-accusations", "from-a-fault-to-a-slash", "10 · From a fault to a slash"],
-  owed: ["11-endings", "how-long-an-effect-is-owed", "11 · How long an effect is owed"],
-  turns: ["11-endings", "duties-and-turns", "11 · Duties and turns"],
-  leaving: ["11-endings", "leaving", "11 · Leaving"],
-  stages: ["01-what-a-ciphernode-does", "the-stages-of-an-e3", "1 · The stages of an E3"],
+  step: ["02-the-architecture", "a-machine-that-only-decides", "2 · A machine that only decides"],
+  effects: ["02-the-architecture", "a-machine-that-only-decides", "2 · A machine that only decides"],
+  commit: ["02-the-architecture", "write-it-down-then-act", "2 · Write it down, then act"],
+  outbox: ["02-the-architecture", "write-it-down-then-act", "2 · Write it down, then act"],
+  restart: ["02-the-architecture", "recovery-is-replay", "2 · Recovery is replay"],
+  crash: ["02-the-architecture", "recovery-is-replay", "2 · Recovery is replay"],
+  selection: ["03-the-protocol", "from-request-to-ticket", "3 · From request to ticket"],
+  finalize: ["03-the-protocol", "after-the-ticket-deadline", "3 · After the ticket deadline"],
+  draining: ["07-operating-and-testing", "upgrades", "7 · Upgrades"],
+  registry: ["03-the-protocol", "the-nodes-copy-of-the-registry", "3 · The node's registry"],
+  rule: ["06-the-network", "one-rule-decides-what-happens-to-a-message", "6 · One rule decides"],
+  admission: ["06-the-network", "who-may-say-what", "6 · Who may say what"],
+  hold: ["06-the-network", "the-hold", "6 · The hold"],
+  fetching: ["06-the-network", "fetching-the-blobs", "6 · Fetching the blobs"],
+  resend: ["06-the-network", "sending-again", "6 · Sending again"],
+  dkg: ["03-the-protocol", "the-eight-steps", "3 · The eight steps"],
+  keys: ["03-the-protocol", "1-encryption-key", "3 · DKG 1 · Encryption key"],
+  shares: ["03-the-protocol", "2-shares", "3 · DKG 2 · Shares"],
+  ready: ["03-the-protocol", "3-ready", "3 · DKG 3 · Ready"],
+  roster: ["03-the-protocol", "4-the-roster", "3 · DKG 4 · The roster"],
+  committeeKey: ["03-the-protocol", "8-the-committee-key", "3 · DKG 8 · The committee key"],
+  failover: ["03-the-protocol", "failover", "3 · Failover"],
+  decryption: ["03-the-protocol", "decryption", "3 · Decryption"],
+  plaintext: ["03-the-protocol", "what-the-aggregator-checks", "3 · What the aggregator checks"],
+  accusations: ["03-the-protocol", "from-a-fault-to-a-slash", "3 · From a fault to a slash"],
+  owed: ["03-the-protocol", "how-long-an-effect-is-owed", "3 · How long an effect is owed"],
+  turns: ["03-the-protocol", "duties-and-turns", "3 · Duties and turns"],
+  leaving: ["03-the-protocol", "leaving", "3 · Leaving"],
+  stages: ["01-the-problem", "the-life-of-an-e3", "1 · The life of an E3"],
   chain: [
-    "13-chain",
+    "05-the-blockchain",
     "the-chain-says-when-a-call-is-finished",
-    "13 · The chain says when a call is finished",
+    "5 · The chain says when a call is finished",
   ],
-  sim: ["17-testing", "the-simulator", "17 · The simulator"],
+  sim: ["07-operating-and-testing", "the-simulator", "7 · The simulator"],
+  proving: ["04-the-cryptography", "proving-is-slow-and-large", "4 · Proving is slow and large"],
+  clock: ["03-the-protocol", "the-clock", "3 · The clock"],
+  fails: ["03-the-protocol", "when-the-chain-fails-an-e3", "3 · When the chain fails an E3"],
+  voters: ["03-the-protocol", "the-voters", "3 · The voters"],
+  expulsion: ["03-the-protocol", "expulsion", "3 · Expulsion"],
 };
 
 const LEGEND = [
@@ -147,6 +166,8 @@ const store = {
   byId: new Map(),
   /// The event that delivered each item.
   consumer: new Map(),
+  /// Each chain fact and the steps that read it, regardless of board folds or reader restarts.
+  logs: new Map(),
 };
 
 const view = {
@@ -158,9 +179,14 @@ const view = {
   rows: [],
   rowOf: new Map(),
   rowEls: new Map(),
+  parts: new Map(),
+  reads: new Map(),
+  folded: new Set(),
+  openReads: new Set(),
   height: 0,
   width: 0,
   laneW: 170,
+  rowH: 0,
   /// The operators in lane order.
   order: [],
   lastTime: null,
@@ -172,7 +198,9 @@ const view = {
   panelKey: null,
   inspection: null,
   /// The inspector's sections that are open.
-  sections: new Set(["effects"]),
+  sections: new Set(),
+  scenario: null,
+  observations: [],
 };
 
 // ---- Small helpers ------------------------------------------------------------------------
@@ -330,6 +358,7 @@ function absorb(state, animate) {
     store.events = [];
     store.byId.clear();
     store.consumer.clear();
+    store.logs.clear();
     view.selected = null;
     view.focus = null;
     view.awaiting = null;
@@ -337,6 +366,10 @@ function absorb(state, animate) {
     view.selectedFlight = null;
     view.inspection = null;
     view.panelKey = null;
+    view.folded.clear();
+    view.openReads.clear();
+    view.scenario = null;
+    view.observations = [];
     closePopover();
   }
   Object.assign(store, {
@@ -357,8 +390,14 @@ function absorb(state, animate) {
     store.events.push(event);
     store.byId.set(event.id, event);
     if (event.item !== null && event.item !== undefined) store.consumer.set(event.item, event.id);
+    if (event.type === "tx") {
+      for (const fact of event.facts) store.logs.set(readKey(fact), { source: event, reads: [] });
+    } else if (event.log) {
+      store.logs.get(readKey(event)).reads.push(event);
+    }
     added.push(event);
   }
+  observe(added);
   const focus = view.focus;
   // An E3 just requested gets the focus once its request is on chain.
   if (view.awaiting !== null && store.chain.some((r) => r.e3 === view.awaiting)) {
@@ -418,13 +457,17 @@ function layout() {
   const order = laneOrder();
   const lanes = order.length + 1;
   const available = board.clientWidth - TIME_W;
+  // Leave room for the mark, its gap and the margins when bringing the label into view.
+  board.style.setProperty("--label-room", `${Math.max(1, available - 42)}px`);
   const narrowest = order.length > DENSE_AFTER ? DENSE_LANE : MIN_LANE;
   const laneW = Math.max(narrowest, Math.min(MAX_LANE, Math.floor(available / lanes)));
   board.classList.toggle("dense", laneW < MIN_LANE);
   const width = Math.max(TIME_W + lanes * laneW, board.clientWidth);
+  const rowH = parseFloat(getComputedStyle(board).getPropertyValue("--row-h"));
   const changed =
-    laneW !== view.laneW || width !== view.width || order.join() !== view.order.join();
+    laneW !== view.laneW || rowH !== view.rowH || width !== view.width || order.join() !== view.order.join();
   view.laneW = laneW;
+  view.rowH = rowH;
   view.width = width;
   view.order = order;
   document.documentElement.style.setProperty("--lane-w", `${laneW}px`);
@@ -471,7 +514,7 @@ function scrollBoard(left, top, smooth) {
 /// flashes the card of the node that took it. With Follow off, the view stays where it is, unless
 /// it was already at the newest row.
 function followDelivery(added, animate) {
-  const last = [...added].reverse().find((event) => view.rowOf.has(event.id));
+  const last = added.findLast(visible);
   if (!last) return;
   if (!prefs.view.track) {
     if (view.follow) scrollToEnd();
@@ -488,45 +531,62 @@ function followDelivery(added, animate) {
 function bringIntoView(id, behavior = "smooth") {
   const index = view.rowOf.get(id);
   const event = store.byId.get(id);
-  if (index === undefined || !event) return;
+  if (!event) return;
+  const heading = view.folded.has(partKey(event))
+    ? view.parts.get(partKey(event))
+    : view.reads.get(readKey(event));
+  const row = index === undefined ? heading : view.rows[index];
+  if (!row) return;
   const board = $("board");
   const margin = 12;
   // Vertically, rows show between the cards and what is in flight.
   const heads = $("heads").offsetHeight;
   const band = $("band").offsetHeight;
-  const y = heads + view.rows[index].top;
+  const y = heads + row.top;
   let top = board.scrollTop;
   if (y < top + heads + margin) top = y - heads - margin;
-  else if (y + ROW_H > top + board.clientHeight - band - margin) {
-    top = y + ROW_H - board.clientHeight + band + margin;
+  else if (y + view.rowH > top + board.clientHeight - band - margin) {
+    top = y + view.rowH - board.clientHeight + band + margin;
   }
-  // Horizontally, past the time column: the whole lane, so its card shows too, and the words.
+  if (index === undefined) {
+    scrollBoard(board.scrollLeft, top, false);
+    return;
+  }
+  const left = labelScrollLeft(event, true);
+  // A long way is a jump, not a glide.
+  const far =
+    Math.abs(top - board.scrollTop) > 2 * board.clientHeight ||
+    Math.abs(left - board.scrollLeft) > 2 * board.clientWidth;
+  scrollBoard(left, top, behavior === "smooth" && !far);
+}
+
+/// Keep the event name past the sticky time column. Show the lane card and sender if they fit.
+function labelScrollLeft(event, withSender = false) {
+  const board = $("board");
+  const margin = 12;
   const x = laneX(event.lane);
   const half = view.laneW / 2;
-  const label = view.rowEls.get(id)?.querySelector(".label");
-  const words = label
-    ? [label.offsetLeft, label.offsetLeft + Math.min(label.offsetWidth, 280)]
-    : [x, x + 220];
-  let from = Math.min(x - half, words[0]);
-  let to = Math.max(x + half, words[1]);
+  const label = view.rowEls.get(event.id).querySelector(".label");
+  const start = label.offsetLeft;
+  const end = start + label.offsetWidth;
   const room = board.clientWidth - TIME_W - 2 * margin;
+  let from = Math.min(x - half, start);
+  let to = Math.max(x + half, end);
+  if (to - from > room) {
+    from = Math.min(x - 5, start);
+    to = Math.max(x + 5, end);
+  }
   const cause = store.byId.get(event.cause);
-  if (cause && view.rowOf.has(cause.id)) {
+  if (withSender && cause && view.rowOf.has(cause.id)) {
     const sender = laneX(cause.lane);
     if (Math.max(to, sender + 24) - Math.min(from, sender - 24) <= room) {
       from = Math.min(from, sender - 24);
       to = Math.max(to, sender + 24);
     }
   }
-  if (to - from > room) to = from + room;
-  let left = board.scrollLeft;
-  if (from < left + TIME_W + margin) left = from - TIME_W - margin;
-  else if (to > left + board.clientWidth - margin) left = to - board.clientWidth + margin;
-  // A long way is a jump, not a glide.
-  const far =
-    Math.abs(top - board.scrollTop) > 2 * board.clientHeight ||
-    Math.abs(left - board.scrollLeft) > 2 * board.clientWidth;
-  scrollBoard(left, top, behavior === "smooth" && !far);
+  if (from < board.scrollLeft + TIME_W + margin) return from - TIME_W - margin;
+  if (to > board.scrollLeft + board.clientWidth - margin) return to - board.clientWidth + margin;
+  return board.scrollLeft;
 }
 
 /// The card of the node that took the latest delivery flashes once.
@@ -541,6 +601,7 @@ function idleTick(event) {
   return (
     event.type === "step" &&
     event.input.kind === "tick" &&
+    !event.part &&
     !event.deadlines.length &&
     !event.effects.length &&
     !event.stopped.length
@@ -563,6 +624,8 @@ function renderRows() {
   view.rows = [];
   view.rowOf.clear();
   view.rowEls.clear();
+  view.parts.clear();
+  view.reads.clear();
   view.height = 0;
   view.lastTime = null;
   $("rows").replaceChildren();
@@ -571,26 +634,111 @@ function renderRows() {
   markSelection();
 }
 
+function partKey(event) {
+  return event.part ? `${event.e3}:${event.part}` : null;
+}
+
+function readKey(event) {
+  const log = event.log;
+  return log ? `${log.chain_id}:${log.block}:${log.log_index}` : null;
+}
+
+// Each part gets one heading at its first delivery. Later deliveries of that part keep their
+// actual positions. The same holds for readers of one log, even if a reader was down or late.
+function foldHeading(fragment, key, read, event) {
+  const open = read ? view.openReads.has(key) : !view.folded.has(key);
+  const row = el("div", read ? "fold reads" : "fold part");
+  row.style.top = `${view.height}px`;
+  const button = el("button", "disclosure");
+  button.type = "button";
+  button.setAttribute("aria-expanded", String(open));
+  const title = read ? event.input.name : PART_NAMES[event.part];
+  const scope = !read && event.e3 !== null ? `E3 ${event.e3} · ` : "";
+  const count = el("span", "fold-count");
+  button.append(el("b", null, scope + title), count);
+  button.addEventListener("click", () => {
+    const state = read ? view.openReads : view.folded;
+    if (state.has(key)) state.delete(key);
+    else state.add(key);
+    const y = row.getBoundingClientRect().top;
+    renderRows();
+    const next = (read ? view.reads : view.parts).get(key);
+    $("board").scrollTop += next.row.getBoundingClientRect().top - y;
+    next.button.focus({ preventScroll: true });
+  });
+  row.append(el("span", "t", fmt(event.at)), button);
+  fragment.append(row);
+  const heading = { row, button, count, top: view.height, n: 0, first: event };
+  if (read && open) {
+    // A recovering reader can be thousands of rows away from the others.
+    const jump = el("select", "read-jump");
+    jump.setAttribute("aria-label", "Go to a read of this chain fact");
+    jump.append(new Option("Go to a read…", ""));
+    jump.addEventListener("change", () => {
+      if (jump.value) select(Number(jump.value), { scroll: true });
+      jump.value = "";
+    });
+    row.append(jump);
+    heading.jump = jump;
+  }
+  view.height += view.rowH;
+  return heading;
+}
+
+function countRead(group, event) {
+  group.n++;
+  const when = event.at === group.first.at ? "" : ` · ${fmt(group.first.at)}–${fmt(event.at)} s`;
+  group.count.textContent = `${group.n} ${group.n === 1 ? "read" : "reads"}${when}`;
+  group.jump?.append(new Option(`${operatorName(event.lane)} at ${fmt(event.at)} s`, event.id));
+}
+
 function appendRows(events, animate) {
   const fragment = document.createDocumentFragment();
   const wires = $("wires").querySelector(".settled");
   const fresh = [];
   for (const event of events) {
-    if (!visible(event)) continue;
-    let top = view.height;
+    if (!visible(event) && event.id !== view.selected) continue;
+    const part = partKey(event);
+    const read = readKey(event);
+    const group = view.parts.get(part);
+    const reads = view.reads.get(read);
+    if (group) {
+      group.count.textContent = `${fmt(++group.n)} rows`;
+      if (view.folded.has(part)) continue;
+    }
+    if (reads) {
+      countRead(reads, event);
+      if (!view.openReads.has(read)) continue;
+    }
     const gap = view.lastTime !== null ? event.at - view.lastTime : 0;
     if (gap > GAP_SECS) {
-      fragment.append(gapMarker(top, gap));
-      top += GAP_H;
+      fragment.append(gapMarker(view.height, gap));
+      view.height += GAP_H;
     }
+    const newTime = event.at !== view.lastTime;
+    view.lastTime = event.at;
+    if (part && !group) {
+      const heading = foldHeading(fragment, part, false, event);
+      heading.n = 1;
+      heading.count.textContent = "1 row";
+      heading.button.title = "Fold or show every row of this part. Other parts keep their places in time.";
+      view.parts.set(part, heading);
+      if (view.folded.has(part)) continue;
+    }
+    if (read && !reads) {
+      const heading = foldHeading(fragment, read, true, event);
+      view.reads.set(read, heading);
+      countRead(heading, event);
+      if (!view.openReads.has(read)) continue;
+    }
+    const top = view.height;
     const index = view.rows.length;
     view.rows.push({ event, top });
     view.rowOf.set(event.id, index);
-    const row = rowElement(event, top, event.at !== view.lastTime, animate);
+    const row = rowElement(event, top, newTime || read !== null, animate);
     view.rowEls.set(event.id, row);
     fragment.append(row);
-    view.height = top + ROW_H;
-    view.lastTime = event.at;
+    view.height = top + view.rowH;
     const wire = wireFor(event);
     if (wire) {
       wires.append(wire);
@@ -615,7 +763,7 @@ function size() {
 }
 
 function gapMarker(top, gap) {
-  const node = el("div", "gap", `${seconds(gap)} pass with nothing to deliver`);
+  const node = el("div", "gap", `${seconds(gap)} later`);
   node.style.top = `${top}px`;
   node.style.width = `${view.width}px`;
   return node;
@@ -644,117 +792,29 @@ function rowElement(event, top, newTime, fresh) {
   const x = laneX(event.lane);
   const mark = el("span", `mark ${markClass(event)}`);
   mark.style.left = `${x}px`;
-  const label = el("span", "label");
-  label.append(...labelParts(event));
+  const kind = event.type === "step" ? event.input.kind : event.type;
+  mark.setAttribute("role", "img");
+  mark.setAttribute("aria-label", `${operatorName(event.lane)}: ${variantName(kind)}`);
+  const name = event.input?.name ?? event.name ?? variantName(event.type);
+  const label = el("span", "label", name);
   const right = view.width - x;
   const left = x - TIME_W;
   if (right >= left || right > 300) {
     label.style.left = `${x + 12}px`;
-    label.style.maxWidth = `${right - 20}px`;
+    label.style.maxWidth = `min(${right - 20}px, var(--label-room))`;
   } else {
     label.classList.add("end");
     label.style.right = `${right + 12}px`;
-    label.style.maxWidth = `${left - 20}px`;
+    label.style.maxWidth = `min(${left - 20}px, var(--label-room))`;
   }
-  row.title = event.summary;
   row.append(time, mark, label);
   row.addEventListener("click", () => select(event.id));
   return row;
 }
 
-const FX_WORDS = {
-  run: "Run",
-  sign: "Sign",
-  gossip: "Gossip",
-  submit: "Submit",
-  fetch: "Fetch",
-  fetch_blobs: "Fetch",
-  read: "Read",
-  note: "Note",
-};
-
-/// What a step asked for, one label for each kind: two `Run CheckShares` read `×2`. Notes are
-/// left to the inspector.
-function tags(event) {
-  const groups = new Map();
-  const add = (effect, deadline) => {
-    if (effect.kind === "note") return;
-    const key = `${deadline}:${effect.kind}:${effect.name}`;
-    const group = groups.get(key) ?? { effect, deadline, count: 0, held: false };
-    group.count += 1;
-    group.held ||= effect.status === "held";
-    groups.set(key, group);
-  };
-  event.deadlines.forEach((effect) => add(effect, true));
-  event.effects.forEach((effect) => add(effect, false));
-  return [...groups.values()].map(({ effect, deadline, count, held }) => {
-    const classes = ["tag", effect.kind, deadline && "deadline", held && "held"];
-    const text = `${FX_WORDS[effect.kind] ?? effect.kind} ${effect.name}${count > 1 ? ` ×${count}` : ""}`;
-    return el("span", classes.filter(Boolean).join(" "), text);
-  });
-}
-
-function labelParts(event) {
-  const parts = [];
-  const name = (text) => parts.push(el("span", "name", text));
-  const muted = (text) => parts.push(el("span", "detail", text));
-  switch (event.type) {
-    case "step": {
-      name(event.input.name);
-      if (event.input.from !== null && event.input.from !== undefined) {
-        parts.push(el("span", "from", ` ← op ${event.input.from}`));
-      }
-      if (event.admission === "Hold") muted(" · held for a chain fact");
-      const labels = tags(event);
-      if (labels.length > 4) {
-        labels.splice(3, labels.length - 3, el("span", "tag", `+${labels.length - 3} more`));
-      }
-      if (labels.length) {
-        const group = el("span", "tags", "→");
-        group.append(...labels);
-        parts.push(group);
-      } else if (event.input.kind === "tick") {
-        muted(" · nothing due");
-      }
-      break;
-    }
-    case "tx":
-      if (event.setup) {
-        name("Registry");
-        muted(` · ${event.detail}: ${event.facts.length} facts, read by every node at 0`);
-        break;
-      }
-      name(`${event.from} → ${event.name}`);
-      if (!event.accepted) muted(` · refused: ${event.reason}`);
-      else if (event.facts.length) muted(` ⇒ ${event.facts.map((f) => f.name).join(", ")}`);
-      else muted(" · taken, nothing logged");
-      break;
-    case "refused":
-      name(event.input.name);
-      if (event.input.from) parts.push(el("span", "from", ` ← op ${event.input.from}`));
-      muted(` · refused before the journal`);
-      break;
-    case "lost":
-      name(event.input.name);
-      if (event.input.from) parts.push(el("span", "from", ` ← op ${event.input.from}`));
-      muted(` · lost: ${event.reason}`);
-      break;
-    case "restart":
-      name(event.why === "crash" ? "Crash, restart" : "Back up");
-      muted(` · replayed ${event.replayed}${event.matches === true ? ", same state" : ""}`);
-      break;
-    case "caught_up":
-      name("Caught up");
-      muted(` · ${event.owed.length} run again, ${event.over.length} ended`);
-      break;
-    case "offline":
-      name("Down");
-      break;
-    case "note":
-      muted(event.text);
-      break;
-  }
-  return parts;
+/// The playground's snake_case tags as the code spells them: `fetch_blobs` is `FetchBlobs`.
+function variantName(tag) {
+  return tag.replace(/(?:^|_)([a-z])/g, (_, letter) => letter.toUpperCase());
 }
 
 // ---- Wires --------------------------------------------------------------------------------
@@ -786,7 +846,7 @@ function wireKind(event) {
 }
 
 function point(row) {
-  return { x: laneX(row.event.lane), y: row.top + ROW_H / 2 };
+  return { x: laneX(row.event.lane), y: row.top + view.rowH / 2 };
 }
 
 function curve(a, b) {
@@ -899,7 +959,7 @@ function consequences(event) {
   if (event.type === "step") {
     for (const effect of [...event.deadlines, ...event.effects]) items.push(...effect.items);
   } else if (event.type === "tx") {
-    for (const fact of event.facts) items.push(...fact.items);
+    return event.facts.flatMap((fact) => store.logs.get(readKey(fact)).reads.map((read) => read.id));
   } else if (event.type === "caught_up") {
     for (const effect of event.owed) items.push(...effect.items);
   }
@@ -907,11 +967,25 @@ function consequences(event) {
 }
 
 function select(id, { scroll = false, tab = "step" } = {}) {
+  const previous = store.byId.get(view.selected);
+  const event = store.byId.get(id);
+  if (id !== null && !event) return;
+  const rebuild = (previous && !visible(previous)) || (event && !view.rowOf.has(id));
+  if (event) {
+    view.folded.delete(partKey(event));
+    if (event.log) view.openReads.add(readKey(event));
+  }
+  if (view.selected !== id) view.inspection = null;
   view.selected = id;
-  if (tab) view.tab = tab;
-  view.inspection = null;
-  markSelection();
-  drawPending();
+  if (tab && view.tab !== tab) {
+    view.tab = tab;
+    view.panelKey = null;
+  }
+  if (rebuild) renderRows();
+  else {
+    markSelection();
+    drawPending();
+  }
   renderPanel();
   renderHeads();
   if (scroll && id !== null) reveal(id);
@@ -925,13 +999,8 @@ function reveal(id, behavior = "smooth") {
   view.follow = false;
   const board = $("board");
   const between = board.clientHeight - $("heads").offsetHeight - $("band").offsetHeight;
-  const top = view.rows[index].top + ROW_H / 2 - between / 2;
-  let left = board.scrollLeft;
-  const x = laneX(store.byId.get(id).lane);
-  if (x < left + TIME_W + 16 || x > left + board.clientWidth - 16) {
-    left = x - (TIME_W + board.clientWidth) / 2;
-  }
-  scrollBoard(left, top, behavior === "smooth");
+  const top = view.rows[index].top + view.rowH / 2 - between / 2;
+  scrollBoard(labelScrollLeft(view.rows[index].event), top, behavior === "smooth");
 }
 
 function markSelection() {
@@ -954,12 +1023,12 @@ function markSelection() {
 }
 
 function neighbour(id, direction, sameLane) {
-  const index = view.rowOf.get(id);
-  const lane = store.byId.get(id)?.lane;
-  if (index === undefined) return null;
-  for (let i = index + direction; i >= 0 && i < view.rows.length; i += direction) {
-    const event = view.rows[i].event;
-    if (!sameLane || event.lane === lane) return event.id;
+  const at = store.byId.get(id);
+  if (!at) return null;
+  // IDs start at one and count every event, including those inside a fold.
+  for (let i = id - 1 + direction; i >= 0 && i < store.events.length; i += direction) {
+    const event = store.events[i];
+    if (visible(event) && (!sameLane || event.lane === at.lane)) return event.id;
   }
   return null;
 }
@@ -983,7 +1052,7 @@ function renderHeads() {
 }
 
 /// The places on a node's track, and the part of the E3 each belongs to.
-const TRACK = ["ticket", "key", "shares", "roster", "keyshare", "decryption", "done"];
+const TRACK = ["ticket", "encryption key", "dealt shares", "roster", "key shares", "decryption", "done"];
 const PARTS = { selection: [0, 0], dkg: [1, 4], decryption: [5, 5], end: [6, 6] };
 
 /// A row of segments: those before `from` done, those from `from` to `to` current (or failed),
@@ -1029,7 +1098,7 @@ function phaseRows(request) {
     }
     if (index > current) return { name: phase.name, state: "later", took: null, detail: [] };
     if (failed) {
-      const detail = [`${fmt(start)} → ${fmt(failedAt)}`, `failed: ${request.failed}`];
+      const detail = [`${fmt(start)} → ${fmt(failedAt)}`, `failed: ${request.failure_words}`];
       return { name: phase.name, state: "failed", took: seconds(failedAt - start), detail };
     }
     const took = `${seconds(store.now - start)} so far`;
@@ -1092,8 +1161,8 @@ function chainCard(selected) {
 function standing(op, request, mine) {
   if (!request) return { badge: ["·", "candidate"], words: "waiting for a request" };
   if (mine?.party !== null && mine?.party !== undefined) {
-    const words = [mine.party === 0 ? "aggregator" : "member"];
-    if (mine.roster) words.push("roster");
+    const words = [mine.party === 0 ? "first aggregator" : "member"];
+    if (mine.roster) words.push("on the roster");
     if (mine.expelled) words.push("expelled");
     const kind = mine.expelled ? "expelled" : "member";
     return { badge: [`P${mine.party}`, kind], words: words.join(" · ") };
@@ -1116,7 +1185,7 @@ function whereabouts(op, request, mine) {
     if (!op.up) bar.classList.add("frozen");
     const words = op.up ? progress.label : `stopped at ${progress.label}`;
     const label = el("div", progress.failed ? "track-label failed" : "track-label", words);
-    label.title = mine.phase ?? words;
+    label.title = words;
     return [bar, label];
   }
   if (mine?.ended && mine.party === null && request.committee.length) {
@@ -1175,8 +1244,8 @@ function operatorCard(op, selected) {
   role.title = words;
   card.append(head, role, ...whereabouts(op, request, mine));
 
-  const deadline = op.next_deadline !== null ? ` · ⏱ ${fmt(op.next_deadline)}` : "";
-  const meta = el("div", "node-meta", `step ${op.steps} · outbox ${op.outbox.length}${deadline}`);
+  const deadline = op.next_deadline !== null ? ` · wakes at ${fmt(op.next_deadline)} s` : "";
+  const meta = el("div", "node-meta", `step ${op.steps} · owes ${op.outbox.length}${deadline}`);
   meta.title = `${op.steps} steps journaled; ${op.outbox.length} effects owed in the outbox; ${op.since_snapshot} journal entries after the snapshot${op.snapshot !== null ? ` taken after step ${op.snapshot}` : ""}${op.next_deadline !== null ? `; next deadline at ${fmt(op.next_deadline)}` : ""}`;
   card.append(meta);
 
@@ -1216,9 +1285,7 @@ const FLIGHT_ICON = {
 };
 
 function flightText(flight) {
-  const from = flight.from !== null && flight.from !== undefined && flight.from !== flight.lane;
-  const origin = from ? (flight.from === 0 ? " ← chain" : ` ← op ${flight.from}`) : "";
-  return `${FLIGHT_ICON[flight.kind] ?? "·"} ${flight.name}${origin}`;
+  return `${FLIGHT_ICON[flight.kind] ?? "·"} ${flight.words}`;
 }
 
 function renderBand(animate) {
@@ -1238,7 +1305,7 @@ function renderBand(animate) {
       if (flight.id === view.selectedFlight) chip.classList.add("selected");
       if (animate && !view.seenFlights.has(flight.id)) chip.classList.add("arrived");
       chip.append(el("span", "what", flightText(flight)), el("span", "due", fmt(flight.due)));
-      chip.title = `${flight.detail}\nsent at ${flight.sent}, due at ${flight.due}${flight.id === next ? " (next)" : ""}`;
+      chip.title = `${flight.words} → ${operatorName(lane)}\n${flight.name}: ${flight.detail}\nsent at ${flight.sent}, due at ${flight.due}${flight.id === next ? " (next)" : ""}`;
       chip.addEventListener("click", (event) => flightMenu(flight.id, event.currentTarget));
       chip.addEventListener("mouseenter", () => hoverFlight(flight, true));
       chip.addEventListener("mouseleave", () => hoverFlight(flight, false));
@@ -1358,10 +1425,10 @@ function renderControls() {
   if (!waiting) {
     // The screen is narrow: what and where, and when; the band and the tooltip say who sent it.
     next.textContent = first
-      ? `${FLIGHT_ICON[first.kind] ?? "·"} ${first.name} → ${operatorName(first.lane)} at ${fmt(first.due)}`
+      ? `${flightText(first)} → ${operatorName(first.lane)} at ${fmt(first.due)}`
       : "nothing in flight";
   }
-  next.title = first ? `Step delivers this next: ${first.detail}` : "";
+  next.title = first ? `Step delivers ${first.words} to ${operatorName(first.lane)} at ${fmt(first.due)} s (${first.name}).` : "";
   $("pending").textContent = idle ? "" : `${fmt(store.flights.length)} in flight`;
 
   const why = idle ? "Nothing is in flight: nothing to deliver." : "Working…";
@@ -1466,8 +1533,8 @@ async function play() {
 async function step() {
   if (store.next === null || view.playing || blocked()) return null;
   const reply = await send({ op: "step", count: 1 }, { animate: true });
-  const last = [...store.events].reverse().find(visible);
-  if (reply?.ok && last && view.selected !== null) select(last.id);
+  const last = store.events.findLast(visible);
+  if (reply?.ok && last && view.tab === "step" && view.selected !== null) select(last.id);
   return reply;
 }
 
@@ -1477,10 +1544,10 @@ function toggleFollow() {
   prefs.view.track = !prefs.view.track;
   savePrefs();
   renderControls();
-  const last = view.rows[view.rows.length - 1];
+  const last = store.events.findLast(visible);
   if (prefs.view.track && last) {
     view.follow = true;
-    bringIntoView(last.event.id);
+    bringIntoView(last.id);
   }
 }
 
@@ -1686,17 +1753,6 @@ function operatorMenu(number, anchor) {
     : "Inactive: it holds no seat. Click to activate it";
   const registry = el("div", "field-inline");
   registry.append(el("span", null, "Tickets"), tickets, set, active);
-  const outbox = el("ul", "outbox");
-  for (const entry of op.outbox) {
-    const item = el("li");
-    const kind = FX_WORDS[entry.kind] ?? entry.kind;
-    item.append(
-      el("span", "muted", entry.key),
-      el("span", null, `${kind} ${entry.name}`),
-      el("span", "state", entry.state),
-    );
-    outbox.append(item);
-  }
   openPopover(
     anchor,
     [
@@ -1715,8 +1771,8 @@ function operatorMenu(number, anchor) {
       network,
       el("span", "eyebrow group-title", "In the registry, from the next request"),
       registry,
-      el("span", "eyebrow group-title", `Outbox (${op.outbox.length})`),
-      op.outbox.length ? outbox : p("empty", "muted"),
+      el("span", "eyebrow group-title", `Work still owed (${op.outbox.length})`),
+      outboxList(op.outbox),
       line(book(BOOK.crash), " ", book(BOOK.draining)),
     ],
     true,
@@ -1743,8 +1799,7 @@ function flightMenu(id, anchor) {
   drawPending();
   const cause = store.byId.get(flight.cause);
   const children = [
-    el("h4", null, `${flight.name} → ${operatorName(flight.lane)}`),
-    p(flight.detail, "muted"),
+    el("h4", null, `${flight.words} → ${operatorName(flight.lane)}`),
     p(`Sent at ${fmt(flight.sent)}, due at ${fmt(flight.due)}.`),
   ];
   if (cause) {
@@ -1822,11 +1877,39 @@ async function until(until) {
   return send({ op: "run", until });
 }
 
+// Scenarios start E3 1. Match the actual log, work request or delivery; a call alone does
+// not prove anything was published. Node-wide events (restart, catch-up, drain) have no E3.
+function logged(name, test = () => true) {
+  return (e) => e.e3 === 1 && e.type === "tx" && e.accepted && e.facts.some((fact) => fact.name === name && test(fact));
+}
+
+function asked(kind, name, test = () => true) {
+  return (e) => e.type === "step" && [...e.deadlines, ...e.effects].some(
+    (effect) => effect.e3 === 1 && effect.kind === kind && effect.name === name && test(effect),
+  );
+}
+
+function watchFor(text, link, matches) {
+  return { text, link, matches };
+}
+
+function rosterWithoutThird(e) {
+  const request = store.chain.find((r) => r.e3 === 1);
+  return logged("KeyPublished")(e) && request?.roster.length > 0 && !request.roster.includes(party(2));
+}
+
 const SCENARIOS = [
   {
     id: "quiet",
     title: "A quiet E3",
     text: "Four operators, a Minimum committee, nothing goes wrong. Step from the request to the plaintext.",
+    watch: [
+      watchFor("The chain chooses the committee.", BOOK.finalize, logged("CommitteeFinalized")),
+      watchFor("A dealer sends encrypted shares to its peers.", BOOK.shares, asked("gossip", "Shares")),
+      watchFor("A member accepts the roster of dealers whose shares count.", BOOK.roster, asked("note", "RosterAccepted")),
+      watchFor("The chain accepts the committee key.", BOOK.committeeKey, logged("KeyPublished")),
+      watchFor("The chain accepts the plaintext.", BOOK.plaintext, logged("StageChanged", (f) => f.detail === "Complete")),
+    ],
     run: async () => {
       must(await reset(PLAIN));
       return "Press Step. The first rows are the request, the seed, and each node's ticket.";
@@ -1835,7 +1918,14 @@ const SCENARIOS = [
   {
     id: "aggregator-crash",
     title: "Crash the aggregator in the middle of the DKG",
-    text: "Party 0 crashes while it deals its shares. Watch the replay, the catch-up and the outbox.",
+    text: "The first member in committee order, party 0, crashes while dealing its shares. Its journal rebuilds its state; its outbox keeps the work it had yet to finish.",
+    watch: [
+      watchFor("Replay rebuilds the state the aggregator stopped in.", BOOK.restart,
+        (e) => e.type === "restart" && e.lane === party(0) && e.matches === true),
+      watchFor("After catching up, it starts dealing its shares again.", BOOK.outbox,
+        (e) => e.type === "caught_up" && e.lane === party(0) && e.owed.some((fx) => fx.e3 === 1 && fx.name === "MakeShares")),
+      watchFor("The committee key reaches the chain.", BOOK.committeeKey, logged("KeyPublished")),
+    ],
     run: async () => {
       must(await reset(PLAIN));
       must(await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" }));
@@ -1847,18 +1937,35 @@ const SCENARIOS = [
   {
     id: "dealer-cheats",
     title: "A dealer cheats",
-    text: "Party 1 deals shares whose C2a proof fails. The others accuse it, vote, and slash it out.",
+    text: "Party 1 deals shares with a failing proof. The others check the evidence and vote; the chain can expel the dealer.",
+    watch: [
+      watchFor("A recipient finds a failing proof in the shares it was dealt.", BOOK.accusations,
+        (e) => e.e3 === 1 && e.input?.name === "SharesChecked" && asked("note", "ProofFailed")(e)),
+      watchFor("A member gets its vote signed and sends it with the accusation.", BOOK.voters,
+        (e) => e.e3 === 1 && e.input?.kind === "signed" && e.input.name === "Vote" && asked("gossip", "Accusation")(e)),
+      watchFor("A member asks its writer to propose a slash with the collected votes.", BOOK.accusations, asked("submit", "ProposeSlash")),
+      watchFor("The chain logs party 1’s expulsion.", BOOK.expulsion,
+        logged("MemberExpelled", (f) => f.detail === `op ${party(1)}`)),
+    ],
     run: async () => {
       must(await reset(PLAIN));
       must(await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" }));
       must(await send({ op: "cheat", operator: party(1), on: true }));
-      return `op ${party(1)} will deal failing shares. Step on: look for its shares failing, then an accusation, votes, and ProposeSlash.`;
+      return `op ${party(1)} will deal shares with a failing proof. Follow the accusation and votes in Watch.`;
     },
   },
   {
     id: "writer-stalls",
     title: "The key publisher's writer stalls",
     text: "Party 0 makes the key but cannot reach the chain. After its 40-minute budget, the next member publishes.",
+    watch: [
+      watchFor("The first aggregator asks to publish; its writer holds the call.", BOOK.outbox,
+        (e) => e.lane === party(0) && asked("submit", "PublishCommittee", (fx) => fx.status === "held")(e)),
+      watchFor("Another member takes over on its own clock.", BOOK.failover,
+        (e) => e.e3 === 1 && e.handovers?.some((h) => h.part === "dkg-8" && h.took_over)),
+      watchFor("The chain accepts a different member’s key publication.", BOOK.committeeKey,
+        (e) => logged("KeyPublished")(e) && e.from_lane !== party(0)),
+    ],
     run: async () => {
       must(await reset(PLAIN));
       must(await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" }));
@@ -1869,7 +1976,15 @@ const SCENARIOS = [
   {
     id: "member-down",
     title: "A member is down through the DKG",
-    text: "Party 2 goes down right after the committee is finalized. The roster forms without it.",
+    text: "Party 2 goes down as the committee forms. Run to the published key to see which dealers contributed to it, then bring the member back up from its lane.",
+    watch: [
+      watchFor("Party 2 goes down.", BOOK.crash, (e) => e.type === "offline" && e.lane === party(2)),
+      watchFor("A message for that member is lost while it is down.", BOOK.resend,
+        (e) => e.e3 === 1 && e.type === "lost" && e.lane === party(2) && e.reason === "it was down"),
+      watchFor("The chain accepts a key whose roster leaves party 2 out.", BOOK.roster, rosterWithoutThird),
+      watchFor("After you bring it back up, its reader catches up.", BOOK.restart,
+        (e) => e.type === "caught_up" && e.lane === party(2)),
+    ],
     run: async () => {
       must(await reset(PLAIN));
       must(await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" }));
@@ -1881,6 +1996,13 @@ const SCENARIOS = [
     id: "network-split",
     title: "The network splits",
     text: "Party 2 is cut off from the others, but keeps running. Its messages never cross, and the roster forms without it.",
+    watch: [
+      watchFor("The split stops a message on its way to or from party 2.", BOOK.resend,
+        (e) => e.e3 === 1 && e.type === "lost" && e.reason.includes("split") && [e.lane, e.input.from].includes(party(2))),
+      watchFor("The isolated member still runs its own timer.", BOOK.clock,
+        (e) => e.input?.kind === "tick" && e.lane === party(2) && e.e3 === 1 && e.part?.startsWith("dkg-")),
+      watchFor("The published roster leaves the isolated member out.", BOOK.roster, rosterWithoutThird),
+    ],
     run: async () => {
       must(await reset(PLAIN));
       must(await until({ kind: "stage", e3: 1, stage: "CommitteeFinalized" }));
@@ -1892,6 +2014,14 @@ const SCENARIOS = [
     id: "operator-drains",
     title: "An operator drains",
     text: "op 4 takes no new E3 before the seed arrives, so it submits no ticket and another operator gets its seat.",
+    watch: [
+      watchFor("op 4 takes the instruction to stop accepting new E3s.", BOOK.draining,
+        (e) => e.lane === 4 && e.input?.kind === "drain" && e.input.detail === "take new E3s: false"),
+      watchFor("Another operator submits a ticket.", BOOK.selection,
+        (e) => e.lane !== 4 && asked("submit", "SubmitTicket")(e)),
+      watchFor("The committee forms without op 4.", BOOK.finalize,
+        (e) => logged("CommitteeFinalized")(e) && !store.chain.find((r) => r.e3 === 1).committee.includes(4)),
+    ],
     run: async () => {
       must(await reset(PLAIN));
       must(await send({ op: "drain", operator: 4, on: true }));
@@ -1901,7 +2031,14 @@ const SCENARIOS = [
   {
     id: "slow-proofs",
     title: "Slow proofs",
-    text: "Every job that makes a proof takes 2 to 10 minutes; checks take seconds. The DKG stretches over the window.",
+    text: "Making a proof takes 2 to 10 minutes; checking one takes seconds. Watch how long the committee waits for each.",
+    watch: [
+      watchFor("An encryption key and its proof come back at least two minutes after they were requested.", BOOK.proving,
+        (e) => e.e3 === 1 && e.input?.name === "EncryptionKeyMade" && e.at - e.sent >= 120),
+      watchFor("Another member checks an encryption key in seconds.", BOOK.keys,
+        (e) => e.e3 === 1 && e.input?.name === "EncryptionKeyChecked" && e.at - e.sent < 60),
+      watchFor("The committee key is accepted on chain.", BOOK.committeeKey, logged("KeyPublished")),
+    ],
     run: async () => {
       const timing = { ...PLAIN.timing, proving: { min: 120, max: 600 } };
       must(await reset({ ...PLAIN, timing }));
@@ -1912,6 +2049,14 @@ const SCENARIOS = [
     id: "no-ciphertext",
     title: "The requester never computes",
     text: "The key is published but no ciphertext comes. The nodes mark the E3 failed in turns, settle it, and let it go.",
+    watch: [
+      watchFor("The key is published; the ciphertext is due next.", BOOK.decryption, logged("KeyPublished")),
+      watchFor("The computation deadline passes and the chain logs the failure.", BOOK.turns,
+        logged("Failed", (f) => f.detail === "ComputeTimeout")),
+      watchFor("The chain settles the failure.", BOOK.fails, logged("FailureSettled")),
+      watchFor("A member lets the failed E3 go.", BOOK.leaving,
+        (e) => e.e3 === 1 && e.type === "step" && e.before === "the E3 failed" && e.after === null),
+    ],
     run: async () => {
       must(await reset({ ...PLAIN, terms: { ...PLAIN.terms, compute: null } }));
       return 'Run to "fails", then to "is let go by every node".';
@@ -1920,7 +2065,14 @@ const SCENARIOS = [
   {
     id: "lossy-micro",
     title: "A lossy network and a Micro committee",
-    text: "Ten operators, N 9. A tenth of messages lost, a fifth twice, up to 3 s late. Re-sends make up for it.",
+    text: "Nine of ten operators form the committee. Gossip can be lost, delayed or delivered twice. A sender repeats messages that are still useful.",
+    watch: [
+      watchFor("The network loses a message.", BOOK.resend, (e) => e.e3 === 1 && e.type === "lost" && e.reason === "the network lost it"),
+      watchFor("A node sends a previously announced message again.", BOOK.resend,
+        (e) => e.type === "step" && [...e.deadlines, ...e.effects].some((fx) => fx.e3 === 1 && fx.repeated)),
+      watchFor("The chain accepts the committee key.", BOOK.committeeKey, logged("KeyPublished")),
+      watchFor("The committee publishes the plaintext.", BOOK.plaintext, logged("StageChanged", (f) => f.detail === "Complete")),
+    ],
     run: async () => {
       const network = { ...PLAIN.network, latency: { min: 1, max: 3 }, drop: 0.1, duplicate: 0.2 };
       const terms = { ...PLAIN.terms, size: "micro" };
@@ -1931,7 +2083,15 @@ const SCENARIOS = [
   {
     id: "small-committee",
     title: "A Small committee",
-    text: "22 operators, N 19, H 14, T 9: the lottery leaves 3 out, 14 dealers make the key, and 10 shares decrypt. Thousands of deliveries: use Run to.",
+    text: "The lottery seats 19 of 22 operators, 14 dealers contribute to the key, and 10 shares decrypt. Use Run to for the thousands of deliveries.",
+    watch: [
+      watchFor("The chain chooses 19 members.", BOOK.finalize,
+        (e) => logged("CommitteeFinalized")(e) && store.chain.find((r) => r.e3 === 1).committee.length === 19),
+      watchFor("The published key names a roster of 14 dealers.", BOOK.committeeKey,
+        (e) => logged("KeyPublished")(e) && store.chain.find((r) => r.e3 === 1).roster.length === 14),
+      watchFor("The aggregator starts combining ten checked decryption shares.", BOOK.plaintext,
+        (e) => asked("run", "AggregatePlaintext")(e) && store.chain.find((r) => r.e3 === 1).t === 9),
+    ],
     run: async () => {
       must(await reset({ ...PLAIN, operators: 22, terms: { ...PLAIN.terms, size: "small" } }));
       return 'Run to "has its committee", then to "has its key published". Each member checks the 18 others, so the DKG takes thousands of deliveries.';
@@ -1939,11 +2099,36 @@ const SCENARIOS = [
   },
 ];
 
+function observe(events) {
+  if (!view.scenario) return;
+  view.scenario.watch.forEach((item, index) => {
+    if (view.observations[index]) return;
+    const seen = events.find((e) => !e.setup && item.matches(e));
+    if (seen) view.observations[index] = seen.id;
+  });
+}
+
+function followScenario(scenario) {
+  view.scenario = scenario;
+  view.observations = [];
+  observe(store.events);
+  if (WORLD === "server") {
+    try {
+      sessionStorage.setItem("playground-scenario", JSON.stringify({ run: store.run, id: scenario.id }));
+    } catch {}
+  }
+  showTab("watch");
+}
+
 /// Scenarios run one at a time: each sets up its world in several commands, which another scenario
 /// started meanwhile must not come between.
 let scenarios = Promise.resolve();
 function runScenario(scenario) {
-  const run = scenarios.then(() => scenario.run()).catch((error) => {
+  const run = scenarios.then(async () => {
+    const message = await scenario.run();
+    followScenario(scenario);
+    return message;
+  }).catch((error) => {
     if (!(error instanceof SetupStopped)) throw error;
     // A command the world refused said why already; a run that stopped short says it here.
     if (error.message) toast(error.message, true);
@@ -1986,6 +2171,16 @@ function renderScenarios() {
 function setUpLinks() {
   window.name = "e3-playground";
   window.addEventListener("hashchange", openLinkedScenario);
+  if (WORLD === "server" && !location.hash) {
+    // A reload on the desktop reattaches to the same server world. A WebAssembly tab starts fresh.
+    try {
+      const saved = JSON.parse(sessionStorage.getItem("playground-scenario"));
+      if (saved?.run === store.run) {
+        const scenario = SCENARIOS.find((s) => s.id === saved.id);
+        if (scenario) followScenario(scenario);
+      }
+    } catch {}
+  }
   return openLinkedScenario();
 }
 
@@ -2124,7 +2319,7 @@ function setUp() {
     if (event.target.closest("input, select, textarea") || event.metaKey || event.ctrlKey) return;
     if (event.altKey || tourActive()) return;
     // A focused button takes space and Enter itself: the shortcut would act twice.
-    if ((event.key === " " || event.key === "Enter") && event.target.closest("button")) return;
+    if ((event.key === " " || event.key === "Enter") && event.target.closest("button, summary")) return;
     if (event.key === "Escape") {
       closeMenus();
       closePopover();
@@ -2141,7 +2336,7 @@ function setUp() {
       const direction = event.key === "j" ? 1 : -1;
       const id =
         view.selected === null
-          ? view.rows[view.rows.length - 1]?.event.id
+          ? store.events.findLast(visible)?.id
           : neighbour(view.selected, direction, false);
       if (id !== null && id !== undefined) select(id, { scroll: true });
     } else if (event.key === "f") {

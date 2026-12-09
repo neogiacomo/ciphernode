@@ -504,11 +504,12 @@ input[type="number"] {
   background: color-mix(in srgb, var(--tint) 60%, transparent);
 }
 /* The time column stays at the left edge however far the lanes scroll. */
-.row .t {
+.row .t,
+.fold .t {
   position: sticky;
   left: 0;
   z-index: 2;
-  display: block;
+  display: inline-block;
   width: var(--time-w);
   height: var(--row-h);
   background: var(--paper);
@@ -552,56 +553,79 @@ input[type="number"] {
   top: 0;
   line-height: var(--row-h);
   font-size: 12px;
-  white-space: nowrap;
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
+}
+.event-code {
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
 }
 .label.end {
   text-align: right;
-}
-.label .name {
-  font-weight: 700;
-}
-.label .from,
-.label .detail {
-  color: var(--muted);
 }
 .row.quiet .label,
 .row.quiet .mark {
   opacity: 0.45;
 }
-/* What a step asked for, after its input: labels, not buttons. */
-.tags {
-  margin-left: 6px;
+.fold {
+  position: absolute;
+  inset-inline: 0;
+  height: var(--row-h);
+  display: flex;
+  align-items: center;
+  background: var(--paper);
+}
+.fold.part {
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--tint) 78%, var(--paper));
+}
+.fold .t {
+  flex: none;
+}
+.disclosure {
+  position: sticky;
+  left: var(--time-w);
+  display: inline-flex;
+  gap: 7px;
+  align-items: baseline;
+  min-width: 0;
+  height: 100%;
+  padding: 2px 8px;
+  border: 0;
+  background: inherit;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.disclosure::before {
+  content: "▸";
   color: var(--muted);
 }
-.tag {
-  margin-left: 4px;
-  padding: 0 4px;
-  font-size: 10.5px;
-  line-height: 1.6;
-  background: color-mix(in srgb, currentColor 11%, transparent);
+.disclosure[aria-expanded="true"]::before {
+  content: "▾";
 }
-.tag.run {
-  color: var(--job);
+.disclosure b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.tag.sign {
-  color: var(--sign);
+.reads .disclosure b {
+  font-weight: normal;
 }
-.tag.gossip,
-.tag.fetch_blobs {
-  color: var(--msg);
+.read-jump {
+  max-width: 13em;
+  font: inherit;
+  font-size: 11px;
 }
-.tag.submit,
-.tag.fetch,
-.tag.read {
-  color: var(--chain);
-}
-.tag.deadline::before {
-  content: "⏱ ";
-}
-.tag.held {
-  text-decoration: line-through;
+.fold-count {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
 }
 
 /* Marks: one shape and color for each kind of row. */
@@ -980,7 +1004,6 @@ input[type="number"] {
 }
 .effect {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
   gap: 1px 8px;
   padding-left: 8px;
   border-left: 3px solid var(--muted);
@@ -1000,16 +1023,7 @@ input[type="number"] {
 .effect.read {
   border-left-color: var(--chain);
 }
-.effect .key {
-  color: var(--muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.effect .what b {
-  font-weight: 700;
-}
 .effect .sub {
-  grid-column: 2;
   color: var(--muted);
   font-size: 11.5px;
 }
@@ -1035,7 +1049,7 @@ input[type="number"] {
 .book {
   font-size: 11px;
   font-weight: 700;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .book::after {
   content: " ↗";
@@ -1068,6 +1082,65 @@ input[type="number"] {
 .outbox .state {
   margin-left: auto;
   color: var(--muted);
+}
+.state-card {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--mint);
+}
+.panel .state-card h3 {
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  font-size: 14px;
+}
+.state-card h4 {
+  margin: 10px 0 3px;
+  font-size: 12px;
+}
+.state-card .btn {
+  margin-top: 8px;
+}
+.state-facts {
+  margin: 3px 0 8px;
+}
+.state-facts dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+.state-facts dd {
+  margin: 0 0 5px;
+  overflow-wrap: anywhere;
+}
+.state-facts small {
+  display: block;
+  color: var(--muted);
+}
+.checklist {
+  list-style: none;
+  margin: 14px 0;
+  padding: 0;
+}
+.checklist li {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  gap: 3px 6px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.checklist .check {
+  color: var(--muted);
+}
+.checklist .seen .check {
+  font-weight: bold;
+  color: var(--sign);
+}
+.check-links {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
 }
 .change {
   display: flex;

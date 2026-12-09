@@ -99,7 +99,7 @@ async function capture() {
     }
     const selected = store.byId.get(view.selected);
     return {
-      shared: { recipe, view: { focus: view.focus, selected: view.selected } },
+      shared: { recipe, view: { focus: view.focus, selected: view.selected, scenario: view.scenario?.id } },
       now: store.now,
       selected: selected && { lane: selected.lane, at: selected.at },
     };
@@ -303,7 +303,9 @@ async function loadShared(shared, what = "A shared run") {
   $("invite").hidden = true;
   const reply = await send({ op: "replay", recipe });
   if (!reply?.ok) return reply;
-  const { focus, selected } = shared.view ?? {};
+  const { focus, selected, scenario } = shared.view ?? {};
+  const followed = SCENARIOS.find((s) => s.id === scenario);
+  if (followed) followScenario(followed);
   if (focus !== undefined && focus !== null && focus !== view.focus) {
     if (store.chain.some((request) => request.e3 === focus)) {
       focusOn(focus);

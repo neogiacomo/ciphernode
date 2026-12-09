@@ -198,89 +198,44 @@ const workspace = {
   },
   "chapters": {
     "1": {
-      "title": "What a ciphernode does",
-      "excerpt": "A map of the node's work: what it reads from the contracts, what it asks them to do, and what it does at each stage of an E3. The rest of the book explains each row.",
-      "source": "docs/book/01-what-a-ciphernode-does.md"
+      "title": "The problem",
+      "excerpt": "What a ciphernode is for, what one request asks of it, what can go wrong around it, and what it must guarantee anyway. Every later chapter answers a problem stated here.",
+      "source": "docs/book/01-the-problem.md"
     },
     "2": {
-      "title": "One machine, many adapters",
-      "excerpt": "The whole protocol is one deterministic function, step(now, input) → effects. Everything else carries inputs in and effects out.",
-      "source": "docs/book/02-one-machine.md"
+      "title": "The architecture",
+      "excerpt": "The node is one function that decides, one record of what it was told and what it owes, and a shell that acts. This chapter builds that design one decision at a time, and says what each decision costs.",
+      "source": "docs/book/02-the-architecture.md"
     },
     "3": {
-      "title": "The machine",
-      "excerpt": "Node is the whole protocol as data and one function. This chapter is the vocabulary for the rest of the book: state, step, input, effect.",
-      "source": "docs/book/03-the-machine.md"
+      "title": "The protocol",
+      "excerpt": "One E3 as a node lives it, from the lottery to the moment it deletes its key share. The members have no leader and run no agreement protocol among themselves. This chapter shows what they follow instead, phase by phase.",
+      "source": "docs/book/03-the-protocol.md"
     },
     "4": {
-      "title": "Durability",
-      "excerpt": "One step is one store transaction: the input, the effects it caused and, now and then, a snapshot. A restart replays the inputs and runs the unfinished effects again.",
-      "source": "docs/book/04-durability.md"
+      "title": "The cryptography",
+      "excerpt": "What the cryptography gives the protocol and what it asks in return: a key that nobody holds, proofs that make every contribution checkable, and work that takes hours and has to come out the same if it is done twice.",
+      "source": "docs/book/04-the-cryptography.md"
     },
     "5": {
-      "title": "Blobs",
-      "excerpt": "Keys, shares and proofs are large. They live in files named by their hash, one folder per E3. The machine holds references rather than the payloads.",
-      "source": "docs/book/05-blobs.md"
+      "title": "The blockchain",
+      "excerpt": "The contracts are the referee, and the node reaches them through one RPC endpoint. Reading turns confirmed logs into facts, in order. Writing ends when the chain says that a call is finished, and never when the node thinks it is.",
+      "source": "docs/book/05-the-blockchain.md"
     },
     "6": {
-      "title": "Selection",
-      "excerpt": "Each node decides alone whether to submit a ticket. It ranks the operators from its own copy of the registry, as the contract will, and asks the chain only what the contract alone can answer. No peer message is involved.",
-      "source": "docs/book/06-selection.md"
+      "title": "The network",
+      "excerpt": "The members reach each other over a network that promises nothing and lets anyone in. The node answers with small signed messages, one rule that judges each of them before anything is written, large data that is fetched only when it is wanted, and senders that repeat themselves.",
+      "source": "docs/book/06-the-network.md"
     },
     "7": {
-      "title": "Messages between members",
-      "excerpt": "A peer message is small and signed, and the node judges it before writing it to the journal. Its large parts follow only once the E3 admits it, and every message goes again while it is still useful.",
-      "source": "docs/book/07-messages.md"
+      "title": "Operating and testing",
+      "excerpt": "What it takes to start a node, to upgrade it and to know what it is doing, and what gives confidence that the design does what the earlier chapters say.",
+      "source": "docs/book/07-operating-and-testing.md"
     },
     "8": {
-      "title": "The DKG",
-      "excerpt": "One Dkg takes this node from the finalized committee to the published key, in eight steps. Its own progress is one enum, what peers send is kept apart, and cutoffs decide how long it waits. One member at a time aggregates, and the chain takes one key.",
-      "source": "docs/book/08-dkg.md"
-    },
-    "9": {
-      "title": "Decryption",
-      "excerpt": "In the node, decryption is one small state machine per E3. The chain's key fact creates it and supplies every value it trusts. The ciphertext arrives through an effect, every member keeps the roster's shares, and failover picks the member that publishes. Restarts and retries come from the engine, not from decryption code.",
-      "source": "docs/book/09-decryption.md"
-    },
-    "10": {
-      "title": "Accusations",
-      "excerpt": "A signed proof that fails is evidence. The member that finds it shows it to the others, H votes move aggregation away from the accused, and expulsion is a separate decision the node learns from the chain.",
-      "source": "docs/book/10-accusations.md"
-    },
-    "11": {
-      "title": "Endings",
-      "excerpt": "An E3 leaves a node when the node owes it nothing more. Until then the node watches the chain's deadlines, takes its turn at the calls that anyone could make, and keeps what a late accusation might need.",
-      "source": "docs/book/11-endings.md"
-    },
-    "12": {
-      "title": "The runtime",
-      "excerpt": "One loop applies inputs one at a time. Everything slow runs in a task of its own and reports back to the loop.",
-      "source": "docs/book/12-runtime.md"
-    },
-    "13": {
-      "title": "The chain adapter",
-      "excerpt": "Reading: confirmed logs become facts, in order. Writing: a call is finished when the chain says so, never when the node thinks so.",
-      "source": "docs/book/13-chain.md"
-    },
-    "14": {
-      "title": "The network adapter",
-      "excerpt": "A libp2p node that gossips small signed envelopes and serves blobs on request, to committee members only. The inbox, fetches and serving each have their own limits.",
-      "source": "docs/book/14-network.md"
-    },
-    "15": {
-      "title": "The jobs",
-      "excerpt": "A job opens the member's sealed secrets, runs the threshold cryptography and makes or checks proofs. A retry must reproduce the key material the member has already committed to.",
-      "source": "docs/book/15-jobs.md"
-    },
-    "16": {
-      "title": "Starting, stopping, operating",
-      "excerpt": "A node starts only from a configuration that the chain, the prover and the host have confirmed. Its folder says whose it is. And the node explains what it does.",
-      "source": "docs/book/16-operating.md"
-    },
-    "17": {
-      "title": "Testing",
-      "excerpt": "Because the protocol is a pure function, most of the node is tested without a chain, a network or a clock. The tests are also the most exact description of the rules.",
-      "source": "docs/book/17-testing.md"
+      "title": "Deciding",
+      "excerpt": "The whole design on a few pages: the bets that it makes, what each one buys and what it costs, the limits that it accepts, and what is not built yet. This is the chapter to argue with.",
+      "source": "docs/book/08-deciding.md"
     }
   }
 };

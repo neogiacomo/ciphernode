@@ -4,7 +4,7 @@ This is one E3 as seen by three operators: the aggregator, a committee member ou
 an operator that didn't get a seat. The table covers every input and effect of the aggregator,
 grouping repeated inputs at the same time.
 
-The trace was recorded from the simulator (chapter 17) at the commit this book describes: a Minimum
+The trace was recorded from the simulator (chapter 7) at the commit this book describes: a Minimum
 committee (N = 3, H = 2, T = 1), seed `7`, four operators, no faults or chain lag, and `MockJobs`.
 Operators **4, 3 and 1** became parties **0, 1 and 2**, respectively, in committee address order.
 Operator 2 was not selected. Party 0 aggregated every phase; parties 0 and 1 formed the roster.
@@ -19,60 +19,64 @@ playground's network, like a real one, hands a share only to its recipient, so a
 receives two `Announced` Shares, not four. After the key the times differ: the playground's
 requester publishes the ciphertext 300 seconds after the key, at 421, not at 100500.
 
+On the board, open the reads of a chain fact to find party 0's delivery. The card for that row
+shows the state just after it, even if you have already run to the plaintext. You can fold any DKG
+step; the remaining rows stay in time order, including steps 5, 6 and 7 where the work overlaps.
+
 ## Party 0: a roster member, and the aggregator
 
-| Time              | Input                                                                                     | Effects returned                                                                    | See      |
-| ----------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------- |
-| 0                 | 18 chain facts: the slashing manager, the vote validity, and four facts for each operator | none: the registry's history is built                                               | 6        |
-| 1                 | `Chain` E3Requested                                                                       | none: the E3 exists, without a seed                                                 | 6        |
-| 5                 | `Chain` SeedReady                                                                         | `Submit` SubmitTicket                                                               | 6        |
-| 101               | `Tick`                                                                                    | `Submit` FinalizeCommittee: the ticket deadline was 100, and this node ranked first | 6, 11    |
-| 102               | `Chain` CommitteeFinalized                                                                | `Run` MakeEncryptionKey                                                             | 8.1      |
-| 103               | `Job` EncryptionKeyMade                                                                   | `Sign`, 1 hash                                                                      | 8.1      |
-| 103               | `Signed`                                                                                  | `Gossip` EncryptionKey                                                              | 8.1      |
-| 104               | `Announced` EncryptionKey, from each peer                                                 | `FetchBlobs`, for each                                                              | 7        |
-| 105               | `Peer` EncryptionKey, from each peer                                                      | `Run` CheckEncryptionKey, for each                                                  | 8.1      |
-| 106               | `Job` EncryptionKeyChecked, twice                                                         | after the second, every key is valid: `Run` MakeShares                              | 8.2      |
-| 107               | `Job` SharesMade                                                                          | `Sign`, 15 hashes: C1, C2a, C2b, and six C3 proofs for each of two recipients       | 8.2      |
-| 107               | `Signed`                                                                                  | `Gossip` Shares, twice: one message per recipient                                   | 8.2      |
-| 108               | Four `Announced` Shares: two from each peer                                               | `FetchBlobs` for the two addressed to party 0; none for the other two               | 7        |
-| 109               | `Peer` Shares, from each peer                                                             | `Run` CheckShares, for each                                                         | 8.2      |
-| 110               | `Job` SharesChecked, twice                                                                | after the second: `Gossip` Ready, `Note` Ready                                      | 8.3      |
-| 111               | `Announced` Ready, from party 1                                                           | `Note` Ready, `Gossip` Roster, `Run` MakeDecryptionKey, `Note` RosterAccepted       | 8.4, 8.5 |
-| 111               | `Announced` Ready, from party 2                                                           | `Note` Ready                                                                        | 8.3      |
-| 112               | `Job` DecryptionKeyMade                                                                   | `Sign`, 2 hashes: C4a and C4b                                                       | 8.5      |
-| 112               | `Signed`                                                                                  | `Gossip` DecryptionKey, `Run` FoldProofs                                            | 8.5, 8.7 |
-| 113               | `Job` ProofsFolded                                                                        | `Sign`, 1 hash: the fold attestation                                                | 8.7      |
-| 113               | `Signed`                                                                                  | `Gossip` NodeFold                                                                   | 8.7      |
-| 114               | `Announced` DecryptionKey, from party 1                                                   | `FetchBlobs`                                                                        | 7        |
-| 115               | `Peer` DecryptionKey                                                                      | `Run` CheckDecryptionKey                                                            | 8.5      |
-| 115               | `Announced` NodeFold, from party 1                                                        | `FetchBlobs`                                                                        | 7        |
-| 116               | `Announced` Keyshare, from party 1                                                        | `FetchBlobs`                                                                        | 7        |
-| 116               | `Job` DecryptionKeyChecked                                                                | `Gossip` Keyshare: every other roster member's C4 has its verdict                   | 8.6      |
-| 116               | `Peer` NodeFold                                                                           | none: the fold is kept                                                              | 8.8      |
-| 117               | `Peer` Keyshare                                                                           | every roster keyshare is here: `Run` CheckKeyshare, twice; `Run` FoldRoster         | 8.8      |
-| 118               | `Job` KeyshareChecked, twice                                                              | none                                                                                | 8.8      |
-| 118               | `Job` RosterFolded                                                                        | `Run` FoldRoster: the second roster member's fold                                   | 8.8      |
-| 119               | `Job` RosterFolded                                                                        | `Run` AggregateKey                                                                  | 8.8      |
-| 120               | `Job` KeyAggregated                                                                       | `Submit` PublishCommittee                                                           | 8.8, 13  |
-| 121               | `Chain` KeyPublished                                                                      | none: the DKG is over, and decryption is set up                                     | 9        |
-| 133, 10101, 91000 | `Tick`, once at each time                                                                 | none: the E3 is already waiting for ciphertext                                      | 3, 9     |
-| 100500            | `Chain` CiphertextReady                                                                   | `Fetch`                                                                             | 9        |
-| 100501            | `Fetched`                                                                                 | `Run` MakeShares (decryption)                                                       | 9        |
-| 100502            | `Job` SharesMade                                                                          | `Sign`, 1 hash: C6                                                                  | 9        |
-| 100502            | `Signed`                                                                                  | `Gossip` DecryptionShares                                                           | 9        |
-| 100503            | `Announced` DecryptionShares, from party 1                                                | `FetchBlobs`                                                                        | 7        |
-| 100504            | `Peer` DecryptionShares                                                                   | T + 1 shares are here: `Run` CheckShares, twice                                     | 9        |
-| 100505            | `Job` SharesChecked, twice                                                                | after the second: `Run` AggregatePlaintext                                          | 9        |
-| 100506            | `Job` PlaintextMade                                                                       | `Submit` PublishPlaintext                                                           | 9, 13    |
-| 100507            | `Chain` StageChanged to Complete                                                          | none: the E3 leaves the node                                                        | 11       |
-| 100532, 150001    | `Tick`, once at each time                                                                 | none: the E3 is no longer held                                                      | 3, 11    |
+| Time              | Input                                                                                     | Effects returned                                                                    | See          |
+| ----------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------ |
+| 0                 | 18 chain facts: the slashing manager, the vote validity, and four facts for each operator | none: the registry's history is built                                               | 3            |
+| 1                 | `Chain` E3Requested                                                                       | none: the E3 exists, without a seed                                                 | 3            |
+| 5                 | `Chain` SeedReady                                                                         | `Submit` SubmitTicket                                                               | 3            |
+| 101               | `Tick`                                                                                    | `Submit` FinalizeCommittee: the ticket deadline was 100, and this node ranked first | 3            |
+| 102               | `Chain` CommitteeFinalized                                                                | `Run` MakeEncryptionKey                                                             | DKG 1        |
+| 103               | `Job` EncryptionKeyMade                                                                   | `Sign`, 1 hash                                                                      | DKG 1        |
+| 103               | `Signed`                                                                                  | `Gossip` EncryptionKey                                                              | DKG 1        |
+| 104               | `Announced` EncryptionKey, from each peer                                                 | `FetchBlobs`, for each                                                              | 6            |
+| 105               | `Peer` EncryptionKey, from each peer                                                      | `Run` CheckEncryptionKey, for each                                                  | DKG 1        |
+| 106               | `Job` EncryptionKeyChecked, twice                                                         | after the second, every key is valid: `Run` MakeShares                              | DKG 2        |
+| 107               | `Job` SharesMade                                                                          | `Sign`, 15 hashes: C1, C2a, C2b, and six C3 proofs for each of two recipients       | DKG 2        |
+| 107               | `Signed`                                                                                  | `Gossip` Shares, twice: one message per recipient                                   | DKG 2        |
+| 108               | Four `Announced` Shares: two from each peer                                               | `FetchBlobs` for the two addressed to party 0; none for the other two               | 6            |
+| 109               | `Peer` Shares, from each peer                                                             | `Run` CheckShares, for each                                                         | DKG 2        |
+| 110               | `Job` SharesChecked, twice                                                                | after the second: `Gossip` Ready, `Note` Ready                                      | DKG 3        |
+| 111               | `Announced` Ready, from party 1                                                           | `Note` Ready, `Gossip` Roster, `Run` MakeDecryptionKey, `Note` RosterAccepted       | DKG 4, DKG 5 |
+| 111               | `Announced` Ready, from party 2                                                           | `Note` Ready                                                                        | DKG 3        |
+| 112               | `Job` DecryptionKeyMade                                                                   | `Sign`, 2 hashes: C4a and C4b                                                       | DKG 5        |
+| 112               | `Signed`                                                                                  | `Gossip` DecryptionKey, `Run` FoldProofs                                            | DKG 5, DKG 7 |
+| 113               | `Job` ProofsFolded                                                                        | `Sign`, 1 hash: the fold attestation                                                | DKG 7        |
+| 113               | `Signed`                                                                                  | `Gossip` NodeFold                                                                   | DKG 7        |
+| 114               | `Announced` DecryptionKey, from party 1                                                   | `FetchBlobs`                                                                        | 6            |
+| 115               | `Peer` DecryptionKey                                                                      | `Run` CheckDecryptionKey                                                            | DKG 5        |
+| 115               | `Announced` NodeFold, from party 1                                                        | `FetchBlobs`                                                                        | 6            |
+| 116               | `Announced` Keyshare, from party 1                                                        | `FetchBlobs`                                                                        | 6            |
+| 116               | `Job` DecryptionKeyChecked                                                                | `Gossip` Keyshare: every other roster member's C4 has its verdict                   | DKG 6        |
+| 116               | `Peer` NodeFold                                                                           | none: the fold is kept                                                              | DKG 8        |
+| 117               | `Peer` Keyshare                                                                           | every roster keyshare is here: `Run` CheckKeyshare, twice; `Run` FoldRoster         | DKG 8        |
+| 118               | `Job` KeyshareChecked, twice                                                              | none                                                                                | DKG 8        |
+| 118               | `Job` RosterFolded                                                                        | `Run` FoldRoster: the second roster member's fold                                   | DKG 8        |
+| 119               | `Job` RosterFolded                                                                        | `Run` AggregateKey                                                                  | DKG 8        |
+| 120               | `Job` KeyAggregated                                                                       | `Submit` PublishCommittee                                                           | DKG 8, 5     |
+| 121               | `Chain` KeyPublished                                                                      | none: the DKG is over, and decryption is set up                                     | 3            |
+| 133, 10101, 91000 | `Tick`, once at each time                                                                 | none: the E3 is already waiting for ciphertext                                      | 2, 3         |
+| 100500            | `Chain` CiphertextReady                                                                   | `Fetch`                                                                             | 3            |
+| 100501            | `Fetched`                                                                                 | `Run` MakeShares (decryption)                                                       | 3            |
+| 100502            | `Job` SharesMade                                                                          | `Sign`, 1 hash: C6                                                                  | 3            |
+| 100502            | `Signed`                                                                                  | `Gossip` DecryptionShares                                                           | 3            |
+| 100503            | `Announced` DecryptionShares, from party 1                                                | `FetchBlobs`                                                                        | 6            |
+| 100504            | `Peer` DecryptionShares                                                                   | T + 1 shares are here: `Run` CheckShares, twice                                     | 3            |
+| 100505            | `Job` SharesChecked, twice                                                                | after the second: `Run` AggregatePlaintext                                          | 3            |
+| 100506            | `Job` PlaintextMade                                                                       | `Submit` PublishPlaintext                                                           | 3, 5         |
+| 100507            | `Chain` StageChanged to Complete                                                          | none: the E3 leaves the node                                                        | 3            |
+| 100532, 150001    | `Tick`, once at each time                                                                 | none: the E3 is no longer held                                                      | 2, 3         |
 
-"8.4" means step 4 of chapter 8.
+"DKG 4" means step 4 of the DKG, in chapter 3. A plain number is a chapter.
 
 Things to notice:
 
-- **Make, sign, send** (chapter 3) appears five times: for the key, the shares, the decryption key,
+- **Make, sign, send** (chapter 2) appears five times: for the key, the shares, the decryption key,
   the fold and the decryption shares.
 - **One step can do several things.** At 111 one Ready report was all the aggregator needed: in that
   single step it proposed the roster, accepted it and started its decryption key.
@@ -108,12 +112,12 @@ four operators held the E3.
 - Here the simulator hands each gossip message to **every other** node. In production the network
   filters shares addressed to someone else before the inbox, and the loop classifies announcements
   before journaling them. That is why the two no-effect inputs at 108 appear only in the simulator
-  (chapters 7 and 12).
+  (chapters 2 and 6).
 - The jobs here are mocks that return results of the right shape. With a prover, `MakeShares` alone
-  can run for a long time, and the checks of chapter 15 really verify.
+  can run for a long time, and the checks of chapter 4 really verify.
 - The chain here is the simulator's. A real `Submit` goes through the writer; its acknowledgement
   ends the outbox entry. The protocol learns the outcome separately, when the reader supplies a
-  confirmed fact (chapter 13).
+  confirmed fact (chapter 5).
 
 For the delivery rules behind the trace, read [`Sim::act`] and [`Sim::submit`].
 

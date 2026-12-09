@@ -10,13 +10,13 @@
 use super::{input_e3, key_name, Call, Flight, Item, Operator, Party, Slot, What, World};
 use crate::{
     settings::{Network, Setup, Terms, Timing},
-    view::{self, e3_number, Label, Link},
+    view::{self, e3_number, Fact, Label, Link, Part, Told},
 };
 use alloy_primitives::Address;
 use e3_engine::{EffectKey, Store};
 use e3_protocol::{
-    node::{Effect, Input, Node, Transaction},
-    E3Id, Machine, UnixSecs,
+    node::{Effect, Input, LogPosition, Node, Transaction},
+    Machine, UnixSecs,
 };
 use serde::Serialize;
 
@@ -35,7 +35,11 @@ pub struct Event {
     pub sent: Option<UnixSecs>,
     /// Part of the registry's setup at time 0.
     pub setup: bool,
-    /// What happened, in a few plain sentences.
+    /// The step of the protocol it belongs to, if it belongs to one.
+    pub part: Option<Part>,
+    /// What happened, after the lane's name: "sent its shares to op 3 and op 1".
+    pub did: String,
+    /// The same in a few full sentences.
     pub summary: String,
     #[serde(flatten)]
     pub body: Body,
@@ -77,6 +81,12 @@ pub struct StepView {
     /// The step's number in the node's journal.
     pub seq: u64,
     pub input: Label,
+    /// Two readers of the same confirmed log have the same position, even after a restart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log: Option<LogPosition>,
+    /// Changes of aggregator observed by this node's clock, in this step.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub handovers: Vec<view::Handover>,
     /// The outbox entry this input answers, which ends in the same commit.
     pub answers: Option<String>,
     /// What admission decided, for an announcement.
@@ -91,6 +101,7 @@ pub struct StepView {
     /// Journal entries after the latest snapshot.
     pub since_snapshot: usize,
     pub outbox: Vec<OutboxEntry>,
+    /// Where the node was with the E3 before the step, as its card says it, and where it is after.
     pub before: Option<String>,
     pub after: Option<String>,
 }
@@ -98,6 +109,7 @@ pub struct StepView {
 #[derive(Clone, Debug, Serialize)]
 pub struct EffectView {
     pub key: String,
+    pub e3: u64,
     #[serde(flatten)]
     pub label: Label,
     /// The items in flight it sent.
@@ -107,14 +119,18 @@ pub struct EffectView {
     /// `sent`: something is in flight for it; `done`: it finished at once; `held`: it waits in
     /// the outbox.
     pub status: &'static str,
+    pub repeated: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct OutboxEntry {
     pub key: String,
+    pub e3: u64,
     pub kind: &'static str,
     pub name: String,
     pub detail: String,
+    /// What the node asked for, in plain words.
+    pub words: String,
     /// `running`, `held` by a stalled writer, or `recovered` and waiting for the catch-up.
     pub state: &'static str,
 }
@@ -134,6 +150,8 @@ pub struct TxView {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct FactView {
+    /// The position stays the same when a recovering reader queues a new delivery.
+    pub log: LogPosition,
     pub name: String,
     pub detail: String,
     /// What the fact says, as the object of "logged".
@@ -169,9 +187,13 @@ pub struct FlightView {
     /// Where it comes from, if from a lane.
     pub from: Option<u64>,
     pub cause: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log: Option<LogPosition>,
     pub kind: &'static str,
     pub name: String,
     pub detail: String,
+    /// What is on its way, in plain words.
+    pub words: String,
     pub e3: Option<u64>,
     pub actions: Vec<&'static str>,
 }
@@ -202,7 +224,6 @@ pub struct OperatorView {
 #[derive(Clone, Debug, Serialize)]
 pub struct OperatorE3 {
     pub e3: u64,
-    pub phase: Option<String>,
     /// Where the node is, as a place on its card's track.
     pub progress: Option<view::Progress>,
     /// It held the E3, and has let it go.
@@ -231,6 +252,7 @@ pub struct RequestView {
     pub key_by: Option<u64>,
     pub plaintext_by: Option<u64>,
     pub failed: Option<String>,
+    pub failure_words: Option<&'static str>,
     pub settled: bool,
     pub released: bool,
     /// What the request fixed for its windows and its computation.
@@ -261,7 +283,13 @@ pub struct Inspection {
     pub operator: u64,
     pub seq: u64,
     pub e3: Option<u64>,
-    /// The node's state for the E3 after the step, as `Debug` prints it.
+    /// What the node holds after the step, as short facts in plain words: for the step's E3, or
+    /// for the node itself when the step has none. A fact the step changed says what it was.
+    pub facts: Vec<Fact>,
+    /// Facts present just before the step that no longer belong to the state after it.
+    pub removed: Vec<Fact>,
+    /// The node's whole state for the E3 after the step, as `Debug` prints it.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub state: String,
 }
 
@@ -293,25 +321,43 @@ impl World {
 
     /// The node's state for the E3 of an event, rebuilt from its journal up to that step.
     pub fn inspect(&self, event: u64) -> Option<Inspection> {
+        self.inspect_step(event, true)
+    }
+
+    /// The card uses only the facts. Formatting a big committee's raw state can wait until asked.
+    pub(crate) fn inspect_step(&self, event: u64, raw: bool) -> Option<Inspection> {
         let (to, index) = *self.steps.get(&event)?;
         let operator = &self.operators[to];
         let mut node = Node::new(operator.address);
-        for (now, input) in &operator.journal[..=index] {
+        for (now, input) in &operator.journal[..index] {
             node.step(*now, input.clone());
         }
         let e3 = self.events[event as usize - 1].e3;
-        let printed = match e3.map(e3_protocol::testing::e3) {
-            Some(id) => match node.e3(&id) {
-                Some(state) => format!("{state:#?}"),
-                None => format!("The node holds no state for E3 {}.", e3_number(&id)),
-            },
-            None => format!("{node:#?}"),
+        let id = e3.map(e3_protocol::testing::e3);
+        let before = view::facts(&node, id.as_ref(), &self.names);
+        let (now, input) = &operator.journal[index];
+        node.step(*now, input.clone());
+        let after = view::facts(&node, id.as_ref(), &self.names);
+        let state = if raw {
+            let printed = match id {
+                Some(id) => match node.e3(&id) {
+                    Some(state) => format!("{state:#?}"),
+                    None => format!("The node holds no state for E3 {}.", e3_number(&id)),
+                },
+                None => format!("{node:#?}"),
+            };
+            self.names.readable(&printed)
+        } else {
+            String::new()
         };
+        let (facts, removed) = view::changed(before, after);
         Some(Inspection {
             operator: operator.number,
             seq: index as u64 + 1,
             e3,
-            state: self.names.readable(&printed),
+            facts,
+            removed,
+            state,
         })
     }
 
@@ -323,7 +369,6 @@ impl World {
             .requests
             .values()
             .map(|request| {
-                let phase = op.node().and_then(|node| view::phase(node, &request.e3));
                 // A node that is down stays where it stopped.
                 let progress = node.and_then(|node| view::progress(node, &request.e3));
                 let party = request
@@ -334,7 +379,6 @@ impl World {
                     e3: e3_number(&request.e3),
                     ended: op.held_e3s.contains(&request.e3)
                         && node.is_some_and(|node| node.e3(&request.e3).is_none()),
-                    phase,
                     progress,
                     party,
                     roster: request
@@ -401,9 +445,11 @@ impl World {
         };
         OutboxEntry {
             key: key_name(key),
+            e3: e3_number(&effect.e3()),
             kind: label.kind,
             name: label.name,
             detail: label.detail,
+            words: label.words,
             state,
         }
     }
@@ -449,6 +495,7 @@ impl World {
                         .as_ref()
                         .and_then(|p| self.names.number(&p.by)),
                     failed: request.failed.map(|reason| format!("{reason:?}")),
+                    failure_words: request.failed.map(view::failure),
                     settled: request.settled,
                     released: request.released,
                     terms: request.terms,
@@ -461,21 +508,32 @@ impl World {
 
     pub(super) fn flight(&self, slot: &Slot, item: &Item) -> FlightView {
         let lane_of = |to: &usize| self.operators[*to].number;
-        let (lane, from, kind, name, detail, e3, actions): (
-            u64,
-            Option<u64>,
-            &'static str,
-            String,
-            String,
-            Option<E3Id>,
-            Vec<&'static str>,
-        ) = match &item.what {
+        // What every item in flight has, whatever it carries.
+        let flight = |lane: u64, kind: &'static str| FlightView {
+            id: item.id,
+            due: slot.0,
+            sent: item.sent,
+            lane,
+            from: None,
+            cause: item.cause,
+            log: None,
+            kind,
+            name: String::new(),
+            detail: String::new(),
+            words: String::new(),
+            e3: None,
+            actions: Vec::new(),
+        };
+        match &item.what {
             What::Input {
-                to, input, flight, ..
+                to,
+                input,
+                flight: carried,
+                ..
             } => {
                 let label = view::input(input, &self.names);
                 let lane = lane_of(to);
-                let (kind, from, actions) = match flight {
+                let (kind, from, actions) = match carried {
                     Flight::Chain => ("chain", Some(0), vec![]),
                     Flight::Gossip => (
                         "gossip",
@@ -496,63 +554,52 @@ impl World {
                     Flight::Eligibility => ("eligibility", Some(0), vec!["expedite", "delay"]),
                     Flight::Setting => ("setting", Some(lane), vec![]),
                 };
-                (
-                    lane,
+                FlightView {
                     from,
-                    kind,
-                    label.name,
-                    label.detail,
-                    input_e3(input),
+                    log: match input.as_ref() {
+                        Input::Chain(event) => Some(event.at),
+                        _ => None,
+                    },
+                    name: label.name,
+                    detail: label.detail,
+                    words: view::flight_noun(input, &self.names),
+                    e3: input_e3(input).as_ref().map(e3_number),
                     actions,
-                )
+                    ..flight(lane, kind)
+                }
             }
-            What::Tick { to } => (
-                lane_of(to),
-                Some(lane_of(to)),
-                "tick",
-                "Tick".into(),
-                "the machine's next deadline".into(),
-                None,
-                vec!["delay"],
-            ),
-            What::CaughtUp { to } => (
-                lane_of(to),
-                Some(0),
-                "caught_up",
-                "Caught up".into(),
-                "the reader has read every confirmed log".into(),
-                None,
-                vec!["delay"],
-            ),
+            What::Tick { to } => FlightView {
+                from: Some(lane_of(to)),
+                name: "Tick".into(),
+                detail: "the machine's next deadline".into(),
+                words: "its timer".into(),
+                actions: vec!["delay"],
+                ..flight(lane_of(to), "tick")
+            },
+            What::CaughtUp { to } => FlightView {
+                from: Some(0),
+                name: "Caught up".into(),
+                detail: "the reader has read every confirmed log".into(),
+                words: "its catch-up with the chain".into(),
+                actions: vec!["delay"],
+                ..flight(lane_of(to), "caught_up")
+            },
             What::Tx { from, call } => {
                 let (name, detail) = self.call_label(call);
                 let from_lane = match from {
                     Party::Operator(index) => Some(lane_of(index)),
                     _ => None,
                 };
-                (
-                    0,
-                    from_lane,
-                    "tx",
+                FlightView {
+                    from: from_lane,
                     name,
-                    format!("from {}: {detail}", self.party_name(*from)),
-                    call.e3(),
-                    vec!["expedite", "delay", "drop"],
-                )
+                    detail: format!("from {}: {detail}", self.party_name(*from)),
+                    words: self.call_title(*from, call),
+                    e3: call.e3().as_ref().map(e3_number),
+                    actions: vec!["expedite", "delay", "drop"],
+                    ..flight(0, "tx")
+                }
             }
-        };
-        FlightView {
-            id: item.id,
-            due: slot.0,
-            sent: item.sent,
-            lane,
-            from,
-            cause: item.cause,
-            kind,
-            name,
-            detail,
-            e3: e3.as_ref().map(e3_number),
-            actions,
         }
     }
 
@@ -566,37 +613,49 @@ impl World {
         }
     }
 
-    /// A call as the subject of "landed": "op 4's finalizeCommittee call".
+    /// A call as a thing the chain takes: "op 4's call to choose the committee".
     pub(super) fn call_title(&self, from: Party, call: &Call) -> String {
         match call {
             Call::Operator(submission) => {
                 let what = match &submission.transaction {
                     Transaction::SubmitTicket { .. } => "ticket".to_owned(),
-                    Transaction::FinalizeCommittee => "finalizeCommittee call".into(),
-                    Transaction::PublishCommittee(_) => "publishCommittee call".into(),
-                    Transaction::PublishPlaintext(_) => "publishPlaintextOutput call".into(),
-                    Transaction::MarkFailed => "markE3Failed call".into(),
-                    Transaction::SettleFailure => "processE3Failure call".into(),
+                    Transaction::FinalizeCommittee => "call to choose the committee".into(),
+                    Transaction::PublishCommittee(_) => "call to publish the committee key".into(),
+                    Transaction::PublishPlaintext(_) => "call to publish the plaintext".into(),
+                    Transaction::MarkFailed => "call to mark the E3 failed".into(),
+                    Transaction::SettleFailure => "call to settle the failure".into(),
                     Transaction::ProposeSlash { accused, .. } => {
-                        format!("proposeSlash against {}", self.names.name(accused))
+                        format!("proposal to slash {}", self.names.name(accused))
                     }
                 };
                 format!("{}'s {what}", self.party_name(from))
             }
-            Call::Request { e3, .. } => format!("The request for E3 {}", e3_number(e3)),
-            Call::Seed { e3 } => format!("The randomness for E3 {}", e3_number(e3)),
+            Call::Request { e3, .. } => format!("the request for E3 {}", e3_number(e3)),
+            Call::Seed { e3 } => format!("the randomness for E3 {}", e3_number(e3)),
             Call::Ciphertext { e3, .. } => {
-                format!("The requester's ciphertext for E3 {}", e3_number(e3))
+                format!("the requester's ciphertext for E3 {}", e3_number(e3))
             }
-            Call::Release { e3 } => format!("Governance's release of E3 {}", e3_number(e3)),
+            Call::Release { e3 } => format!("governance's call to release E3 {}", e3_number(e3)),
             Call::Registry { operator, .. } => {
-                format!("The bonding registry's update of op {operator}")
+                format!("the bonding registry's update of op {operator}")
             }
         }
     }
 
-    /// What an event says in plain words, for the events whose maker did not write it.
-    pub(super) fn summarize(&self, event: &Event) -> String {
+    /// The step of the protocol a call belongs to.
+    pub(super) fn call_part(call: &Call) -> Option<Part> {
+        Some(match call {
+            Call::Operator(submission) => view::transaction_part(&submission.transaction),
+            Call::Request { .. } | Call::Seed { .. } => Part::Selection,
+            Call::Ciphertext { .. } => Part::Decryption,
+            Call::Release { .. } => Part::End,
+            Call::Registry { .. } => return None,
+        })
+    }
+
+    /// What an event says, for the events whose maker did not write it: the rest of the sentence
+    /// that its lane's name starts, and the same in full.
+    pub(super) fn tell(&self, event: &Event) -> Told {
         let who = match event.lane {
             0 => "The chain".to_owned(),
             lane => format!("op {lane}"),
@@ -605,71 +664,107 @@ impl World {
             1 => format!("1 {one}"),
             count => format!("{count} {many}"),
         };
+        let said = |did: String| Told {
+            story: format!("{who} {did}."),
+            did,
+        };
         match &event.body {
-            Body::Step(_) => String::new(),
-            Body::Refused { input, verdict } => {
-                let from = input.from.map(|n| format!("op {n}'s ")).unwrap_or_default();
-                match verdict.as_str() {
-                    "Full" => format!(
-                        "{who} had no room to hold {from}{}. Nothing is journaled; a re-send \
+            Body::Step(_) => said(String::new()),
+            Body::Refused { input, verdict } => match verdict.as_str() {
+                "Full" => Told {
+                    did: format!(
+                        "had no room to hold {}: a re-send brings it again",
+                        input.words
+                    ),
+                    story: format!(
+                        "{who} had no room to hold {}. Nothing is journaled, and a re-send \
                          brings it again.",
-                        input.name
+                        input.words
                     ),
-                    _ => format!(
-                        "{who} dropped {from}{} at admission: it has no use for it, so nothing \
-                         is journaled.",
-                        input.name
+                },
+                _ => Told {
+                    did: format!("dropped {} at admission: it has no use for it", input.words),
+                    story: format!(
+                        "{who} dropped {} at admission. It has no use for it, so nothing is \
+                         journaled.",
+                        input.words
                     ),
-                }
-            }
-            Body::Lost { input, reason } => {
-                let from = input
-                    .from
-                    .map(|n| format!(" from op {n}"))
-                    .unwrap_or_default();
-                format!("{who} never got the {}{from}: {reason}.", input.name)
-            }
-            Body::Tx(tx) => format!(
-                "The registry lists {}. Every node reads these {} facts at time 0.",
+                },
+            },
+            Body::Lost { input, reason } => said(format!("never got {}: {reason}", input.words)),
+            Body::Tx(tx) => said(format!(
+                "lists {}, at time 0: every node reads these {} facts",
                 tx.detail,
                 tx.facts.len()
-            ),
+            )),
             Body::Restart(restart) => {
-                let from = match restart.snapshot {
-                    Some(seq) => format!("the snapshot taken after step {seq}"),
-                    None => "its first state".into(),
-                };
                 let start = match restart.why {
-                    "crash" => format!("{who} crashed and started again"),
-                    _ => format!("{who} came back up"),
+                    "crash" => "crashed and started again",
+                    _ => "came back up",
                 };
-                format!(
-                    "{start}. The engine rebuilt its state from {from} and {} replayed, and \
-                     holds {} until the chain reader catches up.",
-                    plural(restart.replayed, "journal entry", "journal entries"),
-                    plural(
-                        restart.pending.len(),
-                        "recovered effect",
-                        "recovered effects"
+                let entries = plural(restart.replayed, "journal entry", "journal entries");
+                let rebuilt = match (restart.snapshot, restart.replayed) {
+                    (Some(seq), 0) => {
+                        format!(
+                            "loaded the snapshot of step {seq}, with nothing after it to replay"
+                        )
+                    }
+                    (Some(seq), _) => {
+                        format!("loaded the snapshot of step {seq}, and replayed the {entries} after it")
+                    }
+                    (None, _) => format!("replayed its {entries} from the start"),
+                };
+                let same = match restart.matches {
+                    Some(true) => " That gives the same state it stopped in.",
+                    Some(false) => " That gives another state than it stopped in.",
+                    None => "",
+                };
+                let held = match restart.pending.len() {
+                    0 => "It had asked for nothing that is still unfinished.".to_owned(),
+                    count => format!(
+                        "It holds the {} until its chain reader has caught up.",
+                        plural(count, "unfinished effect", "unfinished effects")
                     ),
-                )
+                };
+                Told {
+                    did: format!("{start}: it rebuilt its state"),
+                    story: format!("{who} {start}. Its engine {rebuilt}.{same} {held}"),
+                }
             }
             Body::CaughtUp { owed, over } => {
-                let mut text = format!(
-                    "{who}'s chain reader caught up. The node runs again the {} it still owes",
-                    plural(owed.len(), "recovered effect", "recovered effects")
-                );
-                if !over.is_empty() {
-                    let ended = plural(over.len(), "effect", "effects");
-                    text.push_str(&format!(", and ends the {ended} it no longer owes"));
+                let again = match owed.len() {
+                    0 => "had no work to run again".to_owned(),
+                    count => format!(
+                        "ran again the {} it still owed",
+                        plural(count, "effect", "effects")
+                    ),
+                };
+                let ended = match over.len() {
+                    0 => String::new(),
+                    count => format!(
+                        ", and ended the {} it no longer owed",
+                        plural(count, "effect", "effects")
+                    ),
+                };
+                Told {
+                    did: format!("caught up with the chain and {again}"),
+                    story: format!(
+                        "{who}'s chain reader caught up: it has read every log it missed. So \
+                         the node {again}{ended}."
+                    ),
                 }
-                text + "."
             }
-            Body::Offline { abandoned } => format!(
-                "{who} went down. Its store stays; {} in flight died with the process.",
-                plural(abandoned.len(), "result", "results")
-            ),
-            Body::Note { text } => text.clone(),
+            Body::Offline { abandoned } => Told {
+                did: format!(
+                    "went down: {} in flight died with its process",
+                    plural(abandoned.len(), "result", "results")
+                ),
+                story: format!(
+                    "{who} went down. Its store stays; {} in flight died with the process.",
+                    plural(abandoned.len(), "result", "results")
+                ),
+            },
+            Body::Note { text } => said(text.clone()),
         }
     }
 
