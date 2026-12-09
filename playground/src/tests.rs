@@ -203,9 +203,108 @@ fn a_stalled_key_publisher_hands_over_to_the_next_member() {
     stage(&mut world, "KeyPublished");
     let publisher = world.key_publisher(1).expect("a key");
     assert_ne!(publisher, aggregator);
+    let held = world.events().iter().find(|e| matches!(&e.body, Body::Step(step) if
+        step.effects.iter().any(|fx| fx.label.name == "PublishCommittee" && fx.status == "held")
+    )).expect("the first writer held the publication");
+    assert_eq!(
+        held.did,
+        "asked its writer to publish the committee key; its writer is stalled"
+    );
+    let inspected = world.inspect(held.id).expect("the historical step");
+    assert!(inspected.facts.iter().any(|f| f.name == "This node"
+        && f.value == "DKG 8 · waiting for the chain to confirm the committee key"));
+    assert!(
+        matches!(&held.body, Body::Step(step) if step.outbox.iter().any(|entry| entry.state == "held"))
+    );
+    // While the others waited out its budget, they sent again what was still of use. Then each
+    // moved on by its own clock, and the next member said that it took over.
+    let said = |words: &str| world.events().iter().any(|event| event.did.contains(words));
+    assert!(said("sent its encryption key again"));
+    let took_over = format!(
+        "took over as the aggregator for the key: op {aggregator}'s time ran out by its clock"
+    );
+    let rows = world.events().iter();
+    let taker = rows
+        .clone()
+        .find(|event| event.did.contains(&took_over))
+        .expect("a member took over");
+    assert_eq!(taker.lane, publisher);
+    assert_eq!(serde_json::json!(taker.part), "dkg-8");
+    let moved_on = format!("moved on to op {publisher} as the aggregator for the key");
+    assert!(said(&moved_on));
     world.set_stalled(aggregator, false).expect("an operator");
     ended(&mut world);
     assert_eq!(world.stage(1), Some(Stage::Complete));
+}
+
+#[test]
+fn a_ciphertext_read_for_one_e3_passes_another_e3s_key_deadline() {
+    let mut world = world(Setup {
+        operators: 3,
+        terms: Terms {
+            compute: Some(2_519),
+            ..Terms::default()
+        },
+        ..Setup::default()
+    });
+    stage(&mut world, "KeyPublished");
+    world
+        .make(Move::Request {
+            terms: Terms::default(),
+        })
+        .unwrap();
+    until(
+        &mut world,
+        Until::Stage {
+            e3: 2,
+            stage: "CommitteeFinalized".into(),
+        },
+    );
+    let committee = world.committee(2).unwrap();
+    world.set_stalled(committee[0], true).unwrap();
+    // The second member's key budget for E3 2 expires at 2639. E3 1's ciphertext lands at 2640.
+    until(&mut world, Until::Time { at: 2_638 });
+    let timer = world
+        .state(0)
+        .flights
+        .into_iter()
+        .find(|f| f.kind == "tick" && f.lane == committee[1])
+        .unwrap();
+    assert_eq!(timer.due, 2_639);
+    world.act(timer.id, "delay", 10).unwrap();
+    until(&mut world, Until::Time { at: 2_640 });
+    let event = world
+        .events()
+        .iter()
+        .rev()
+        .find(|e| e.lane == committee[1])
+        .unwrap();
+    let Body::Step(step) = &event.body else {
+        panic!("a chain read")
+    };
+    assert_eq!(step.input.name, "CiphertextReady");
+    assert_eq!(event.e3, Some(1));
+    assert!(step
+        .deadlines
+        .iter()
+        .any(|fx| fx.e3 == 2 && fx.label.name == "CheckKeyshare"));
+    let [other] = &step.other_e3s[..] else {
+        panic!("only E3 2 also changed")
+    };
+    assert_eq!(other.e3, 2);
+    assert!(other.change.handovers.iter().any(|h| h.took_over));
+    assert!(event.summary.contains("For E3 2 it took over"));
+    let inspected = world.inspect_step(event.id, Some(2), false).unwrap();
+    let changed = inspected
+        .facts
+        .iter()
+        .find(|f| f.name == "This node")
+        .unwrap();
+    assert_eq!(changed.was, other.change.before);
+    assert_eq!(Some(&changed.value), other.change.after.as_ref());
+    assert!(inspected.state.is_empty());
+    assert_eq!(world.inspect(event.id).unwrap().e3, Some(1));
+    assert!(world.inspect_step(event.id, Some(3), false).is_none());
 }
 
 #[test]
@@ -228,14 +327,45 @@ fn a_member_down_through_the_dkg_catches_up_and_lets_the_e3_go() {
     let member = party(&world, 2);
     world.set_online(member, false).expect("up");
     stage(&mut world, "KeyPublished");
+    // At restart the reader can see the committee, but not the just-published key.
+    world.set_lag(member, 1).unwrap();
     world.set_online(member, true).expect("down");
+    let restart = world.events().last().expect("the restart");
+    assert!(matches!(&restart.body, Body::Restart(view) if view.catch_up > 0));
+    let restart = restart.id;
+    let fact = &call(&world, "FinalizeCommittee").facts[0];
+    let log = fact.log;
+    let state = world.state(0);
+    let reread = state
+        .flights
+        .iter()
+        .find(|f| f.lane == member && f.log == Some(log))
+        .expect("its reader put the missed committee fact back in flight");
+    assert_eq!(reread.cause, Some(restart));
+    assert!(!fact.items.contains(&reread.id));
+    let item = reread.id;
+    ended(&mut world);
+    assert_eq!(world.stage(1), Some(Stage::Complete));
+    assert!(world
+        .events()
+        .iter()
+        .any(|e| e.item == Some(item)
+            && matches!(&e.body, Body::Step(step) if step.log == Some(log))));
     let caught_up = world
         .events()
         .iter()
-        .any(|event| matches!(&event.body, Body::Restart(restart) if restart.catch_up > 0));
-    assert!(caught_up);
-    ended(&mut world);
-    assert_eq!(world.stage(1), Some(Stage::Complete));
+        .find(|e| e.cause == Some(restart) && matches!(e.body, Body::CaughtUp { .. }))
+        .unwrap();
+    assert!(caught_up.summary.contains("the confirmed head it can see"));
+    let key = world
+        .events()
+        .iter()
+        .find(|e| {
+            e.lane == member
+                && matches!(&e.body, Body::Step(step) if step.input.name == "KeyPublished")
+        })
+        .unwrap();
+    assert!(caught_up.at < key.at);
 }
 
 #[test]
@@ -459,26 +589,468 @@ fn a_run_stops_at_the_first_step_of_a_kind() {
     assert_eq!(last.as_deref(), Some("announced Roster"));
 }
 
+/// What the row of operator `lane`'s step at `at` says after the lane's name, for the step whose
+/// input has `name`: the last one, when the second holds several.
+fn did(world: &World, lane: u64, at: UnixSecs, name: &str) -> String {
+    let rows = world.events().iter().rev();
+    let row = rows
+        .filter(|event| event.lane == lane && event.at == at)
+        .find(|event| matches!(&event.body, Body::Step(step) if step.input.name == name))
+        .unwrap_or_else(|| panic!("op {lane}'s {name} at {at}"));
+    row.did.clone()
+}
+
 #[test]
 fn every_event_tells_what_happened() {
     let mut world = world(Setup::default());
     ended(&mut world);
-    assert!(world.events().iter().all(|event| !event.summary.is_empty()));
-    // The aggregator's step at 111, as Appendix E tells it.
-    let aggregator = world
+    for event in world.events() {
+        assert!(!event.did.is_empty(), "{event:?}");
+        assert!(!event.summary.is_empty(), "{event:?}");
+    }
+    // A row is one sentence, which the name of its lane starts. The aggregator's steps, as
+    // Appendix E tells them.
+    assert_eq!(
+        did(&world, 4, 102, "CommitteeFinalized"),
+        "started making its encryption key"
+    );
+    assert_eq!(
+        did(&world, 4, 104, "EncryptionKey"),
+        "asked for the blobs of op 3's encryption key"
+    );
+    assert_eq!(
+        did(&world, 4, 109, "Shares"),
+        "started checking op 3's shares"
+    );
+    assert_eq!(
+        did(&world, 4, 107, "DealerProofs"),
+        "sent its shares to op 3 and op 1"
+    );
+    // One step can do several things: the roster's proposal, its acceptance, and step 5.
+    assert_eq!(
+        did(&world, 4, 111, "Ready"),
+        "noted that 3 of the 3 members have reported Ready"
+    );
+    let roster = world
         .events()
         .iter()
-        .find(|event| {
-            event.lane == 4
-                && event.at == 111
-                && matches!(&event.body, Body::Step(step) if step.input.name == "Ready")
-        })
-        .expect("op 4's Ready at 111");
-    assert!(
-        aggregator.summary.contains("proposed the roster"),
-        "{}",
-        aggregator.summary
+        .find(|event| event.lane == 4 && event.did.contains("proposed the roster"))
+        .expect("the aggregator proposes the roster");
+    assert_eq!(roster.did, "proposed the roster: op 4 and op 3");
+    assert!(roster
+        .summary
+        .contains("accepted it, and started adding up its key share"));
+    assert!(roster
+        .summary
+        .starts_with("op 4 heard op 3 announce its Ready report. It noted"));
+    // A node names itself only as the lane does.
+    assert_eq!(
+        did(&world, 4, 118, "KeyshareChecked"),
+        "finished checking op 3's share of the public key: valid"
     );
+    let own = world.events().iter().any(|event| {
+        event.lane == 4 && event.did == "finished checking its own share of the public key: valid"
+    });
+    assert!(own);
+    // The operator the lottery left out, and the chain's own rows.
+    assert_eq!(
+        did(&world, 2, 102, "CommitteeFinalized"),
+        "let the E3 go: it is not on the committee"
+    );
+    let left = world
+        .events()
+        .iter()
+        .find(|e| e.lane == 2 && e.did.contains("not on the committee"))
+        .unwrap();
+    assert!(world
+        .inspect(left.id)
+        .unwrap()
+        .removed
+        .iter()
+        .any(|f| f.name == "Its ticket"));
+    let chain: Vec<&str> = world
+        .events()
+        .iter()
+        .filter(|event| event.lane == 0 && !event.setup)
+        .map(|event| event.did.as_str())
+        .collect();
+    assert_eq!(chain[0], "took the request for E3 1, and logged it");
+    assert!(chain.contains(&"took op 4's ticket"));
+    assert!(chain.contains(&"logged the committee: op 4, op 3 and op 1"));
+    assert!(chain.contains(&"accepted the plaintext from op 4 and completed the E3"));
+}
+
+#[test]
+fn each_row_belongs_to_a_step_of_the_protocol() {
+    let mut world = world(Setup::default());
+    ended(&mut world);
+    let part = |event: &crate::world::Event| serde_json::json!(event.part);
+    // Every row of the E3 belongs to a step, and a row that names none is a timer with nothing
+    // due.
+    for event in world.events().iter().filter(|event| !event.setup) {
+        let idle = matches!(&event.body, Body::Step(step) if step.input.kind == "tick");
+        assert!(event.part.is_some() || idle, "{event:?}");
+    }
+    // The steps start in the book's order, where those that run side by side count as one: the
+    // page opens a heading at each.
+    let order = [
+        vec!["selection"],
+        vec!["dkg-1"],
+        vec!["dkg-2"],
+        vec!["dkg-3", "dkg-4"],
+        vec!["dkg-5", "dkg-6", "dkg-7"],
+        vec!["dkg-8"],
+        vec!["decryption"],
+        vec!["end"],
+    ];
+    let first = |parts: &[&str]| {
+        let mut rows = world.events().iter();
+        let at = rows.position(|event| parts.iter().any(|name| part(event) == *name));
+        at.unwrap_or_else(|| panic!("no row of {parts:?}"))
+    };
+    let starts: Vec<usize> = order.iter().map(|parts| first(parts)).collect();
+    assert!(starts.is_sorted(), "{starts:?}");
+    // As Appendix E's last column has them: a row belongs to the step of what it delivered.
+    let steps = |lane: u64| -> Vec<(UnixSecs, String, String)> {
+        let rows = world.events().iter().filter(|event| event.lane == lane);
+        rows.filter_map(|event| match &event.body {
+            Body::Step(step) => Some((event.at, step.input.name.clone(), part(event).to_string())),
+            _ => None,
+        })
+        .collect()
+    };
+    let of = |at: UnixSecs, name: &str| {
+        let step = steps(4)
+            .into_iter()
+            .find(|(time, input, _)| *time == at && input == name);
+        step.unwrap_or_else(|| panic!("{name} at {at}")).2
+    };
+    assert_eq!(of(5, "SeedReady"), "\"selection\"");
+    assert_eq!(of(101, "Tick"), "\"selection\"");
+    assert_eq!(of(103, "EncryptionKeyMade"), "\"dkg-1\"");
+    assert_eq!(of(107, "DealerProofs"), "\"dkg-2\"");
+    assert_eq!(of(111, "Ready"), "\"dkg-3\"");
+    assert_eq!(of(112, "DecryptionKeyMade"), "\"dkg-5\"");
+    assert_eq!(of(113, "FoldAttestation"), "\"dkg-7\"");
+    assert_eq!(of(118, "RosterFolded"), "\"dkg-8\"");
+    assert_eq!(of(121, "KeyPublished"), "\"dkg-8\"");
+    assert_eq!(of(421, "CiphertextReady"), "\"decryption\"");
+    assert_eq!(of(428, "StageChanged"), "\"end\"");
+}
+
+#[test]
+fn an_accusation_s_rows_are_its_own_step() {
+    let mut world = world(Setup::default());
+    stage(&mut world, "CommitteeFinalized");
+    let cheat = party(&world, 1);
+    world.set_faulty(cheat, true).expect("an operator");
+    stage(&mut world, "KeyPublished");
+    let rows: Vec<&str> = world
+        .events()
+        .iter()
+        .filter(|event| serde_json::json!(event.part) == "accusation")
+        .map(|event| event.did.as_str())
+        .collect();
+    let accused = format!("accused op {cheat} of a failing C2a proof");
+    assert!(rows.iter().any(|row| row.ends_with(&accused)), "{rows:?}");
+    // The accused hears it of itself.
+    assert!(world
+        .events()
+        .iter()
+        .any(|event| event.lane == cheat
+            && event.summary.contains("accuse it of a failing C2a proof")));
+    let slashed = format!("logged op {cheat}'s expulsion");
+    assert!(rows.iter().any(|row| row.ends_with(&slashed)), "{rows:?}");
+    assert!(rows.contains(&"stopped its DKG: the chain expelled it"));
+}
+
+/// The facts of operator `lane`'s state after its last step so far, by name.
+fn facts(world: &World, lane: u64) -> Vec<(String, String, Option<String>)> {
+    let mut rows = world.events().iter().rev();
+    let last = rows
+        .find(|event| {
+            event.lane == lane && matches!(event.body, Body::Step(_)) && event.e3.is_some()
+        })
+        .expect("a step");
+    let inspection = world.inspect(last.id).expect("its state");
+    let facts = inspection.facts.into_iter();
+    facts
+        .map(|fact| (fact.name, fact.value, fact.was))
+        .collect()
+}
+
+fn fact(facts: &[(String, String, Option<String>)], name: &str) -> String {
+    let found = facts.iter().find(|(fact, _, _)| fact == name);
+    found
+        .unwrap_or_else(|| panic!("no fact {name} in {facts:?}"))
+        .1
+        .clone()
+}
+
+#[test]
+fn a_step_says_what_the_node_holds_and_what_it_changed() {
+    let mut world = world(Setup::default());
+    // The aggregator's second key check closes its key collection.
+    until(&mut world, Until::Time { at: 106 });
+    let held = facts(&world, 4);
+    assert_eq!(fact(&held, "This node"), "DKG 2 · making its shares");
+    assert_eq!(
+        fact(&held, "1 · Encryption keys"),
+        "valid: op 4 (itself), op 3 and op 1"
+    );
+    let (_, _, was) = held
+        .iter()
+        .find(|(name, _, _)| name == "1 · Encryption keys")
+        .expect("the keys");
+    assert_eq!(
+        was.as_deref(),
+        Some("valid: op 4 (itself) and op 1; received, and not valid so far: op 3")
+    );
+    assert_eq!(
+        fact(&held, "The committee"),
+        "op 4 (itself) as party 0, op 3 as party 1 and op 1 as party 2"
+    );
+    assert_eq!(
+        fact(&held, "2 · Shares dealt to it"),
+        "none from op 3 and op 1"
+    );
+    assert_eq!(
+        fact(&held, "The DKG's clock"),
+        "a key counts until 1100 s; from 7600 s nobody waits for a missing dealer; the deadline \
+         is 10100 s"
+    );
+
+    // Just before the key lands: every step of the DKG has left something in the state. A field
+    // of the state that this card no longer finds would say "none" here.
+    until(&mut world, Until::Time { at: 120 });
+    let held = facts(&world, 4);
+    assert_eq!(
+        fact(&held, "2 · Shares dealt to it"),
+        "verified: op 3 and op 1"
+    );
+    assert_eq!(
+        fact(&held, "3 · Ready reports"),
+        "op 4 (itself) verified op 4, op 3 and op 1; op 3 verified op 4, op 3 and op 1; op 1 \
+         verified op 4, op 3 and op 1"
+    );
+    assert_eq!(
+        fact(&held, "4 · The roster"),
+        "op 4 (itself) and op 3: proposed by op 4 (itself), and accepted by this node"
+    );
+    assert_eq!(
+        fact(&held, "5 · Its key share"),
+        "made: the roster's shares added up, and sealed in the blob store"
+    );
+    assert_eq!(
+        fact(&held, "5 · The others' proofs of their key shares"),
+        "valid: op 3"
+    );
+    assert_eq!(
+        fact(&held, "6 · Shares of the public key"),
+        "from op 4 (itself) and op 3"
+    );
+    assert_eq!(
+        fact(&held, "7 · Node folds"),
+        "from op 4 (itself) and op 3; its own is sent"
+    );
+    assert_eq!(
+        fact(&held, "8 · The committee key"),
+        "this node asked its writer to publish the committee key"
+    );
+    assert_eq!(
+        fact(&held, "Who publishes the key"),
+        "op 4 (itself), until 2517 s by this node's clock; then the next member in party order"
+    );
+    assert_eq!(
+        fact(&held, "It sends again, while each is still of use"),
+        "its encryption key, its shares for op 3, its shares for op 1, its Ready report, its \
+         roster, the proofs of its key share, its share of the public key and its node fold"
+    );
+    assert_eq!(
+        fact(&held, "It wakes up"),
+        "at 133 s, unless an input comes first"
+    );
+    // A member outside the roster adds up no key share.
+    assert_eq!(
+        fact(&facts(&world, 1), "5 · Its key share"),
+        "none: this node is outside the roster"
+    );
+
+    // Decryption takes its roster from the chain, and any member holds the shares.
+    stage(&mut world, "Complete");
+    let held = facts(&world, 1);
+    assert_eq!(fact(&held, "The roster, from the chain"), "op 4 and op 3");
+    assert_eq!(
+        fact(&held, "Its key share"),
+        "none for this roster: it sends no decryption share"
+    );
+    assert_eq!(
+        fact(&held, "Decryption shares it holds"),
+        "from op 4 and op 3; 2 are needed to decrypt"
+    );
+    assert_eq!(
+        fact(&held, "The ciphertext"),
+        "fetched, and checked against the chain's hash; the plaintext is due by 4021 s"
+    );
+
+    // Only idle members use the plaintext takeover deadline. The aggregator keeps its turn
+    // while checking and combining, even though its round still stores a deadline.
+    assert!(fact(&held, "Who publishes the plaintext").contains("until"));
+    for job in ["CheckShares", "AggregatePlaintext"] {
+        let event = world
+            .events()
+            .iter()
+            .find(|event| {
+                let Body::Step(step) = &event.body else {
+                    return false;
+                };
+                event.lane == 4
+                    && event.part == Some(crate::view::Part::Decryption)
+                    && step.effects.iter().any(|fx| fx.label.name == job)
+            })
+            .expect("the plaintext aggregator started the job");
+        let inspected = world.inspect(event.id).unwrap();
+        let round = inspected
+            .facts
+            .iter()
+            .find(|f| f.name == "Who publishes the plaintext")
+            .unwrap();
+        assert_eq!(round.value, "op 4 (itself)");
+    }
+}
+
+#[test]
+fn accepting_a_stored_roster_reports_the_handover_and_starts_the_waiting_checks() {
+    let mut world = world(Setup::default());
+    until(&mut world, Until::Time { at: 110 });
+    let (first, last) = (party(&world, 0), party(&world, 2));
+    // The last party's roster budget starts ten seconds after the others'.
+    for f in world
+        .state(0)
+        .flights
+        .into_iter()
+        .filter(|f| f.name == "Ready" && f.lane == last)
+    {
+        world.act(f.id, "delay", 10).unwrap();
+    }
+    until(&mut world, Until::Time { at: 111 });
+    for f in world
+        .state(0)
+        .flights
+        .into_iter()
+        .filter(|f| f.name == "Roster")
+    {
+        world.act(f.id, "drop", 0).unwrap();
+    }
+    until(&mut world, Until::Time { at: 116 });
+    world.set_online(first, false).unwrap();
+    until(&mut world, Until::Time { at: 720 });
+    let name = "5 · The others' proofs of their key shares";
+    let waiting = fact(&facts(&world, last), name);
+    assert!(waiting.contains("waiting for the roster"), "{waiting}");
+    let timer = world
+        .state(0)
+        .flights
+        .into_iter()
+        .find(|f| f.kind == "tick" && f.lane == last)
+        .unwrap();
+    assert_eq!(timer.due, 721);
+    world.act(timer.id, "delay", 5).unwrap();
+    until(&mut world, Until::Time { at: 726 });
+    let row = world
+        .events()
+        .iter()
+        .find(|e| e.item == Some(timer.id))
+        .unwrap();
+    let Body::Step(step) = &row.body else {
+        panic!("a timer")
+    };
+    assert!(row.summary.contains("its timer fired"));
+    assert!(row.summary.contains("as the aggregator for the roster"));
+    assert!(step
+        .deadlines
+        .iter()
+        .any(|fx| fx.label.name == "RosterAccepted"));
+    let inspected = world.inspect(row.id).unwrap();
+    assert!(inspected
+        .facts
+        .iter()
+        .all(|f| f.name != "Who proposes the roster"));
+    let checks = inspected.facts.iter().find(|f| f.name == name).unwrap();
+    assert!(checks.value.contains("being checked"));
+    assert_eq!(checks.was.as_deref(), Some(waiting.as_str()));
+    let first_accepts = world
+        .events()
+        .iter()
+        .find(|e| e.lane == first && e.summary.contains("accepted it"))
+        .unwrap();
+    assert!(matches!(&first_accepts.body, Body::Step(s) if s.change.handovers.is_empty()));
+}
+
+#[test]
+fn a_larger_ready_list_in_a_small_committee_changes_that_reporters_fact() {
+    use crate::view::{changed, facts, Names};
+    use e3_protocol::{
+        dkg::{Dealer, DkgMessage},
+        node::{Body, ChainFact, Input, Node, PeerMessage},
+        testing::{finalized, requested},
+        Machine,
+    };
+    let me = address(1);
+    let names = Names::new((1..=19).map(|n| (address(n), n)));
+    let mut node = Node::new(me);
+    let mut request = requested(1, e3(1));
+    let Input::Chain(event) = &mut request else {
+        unreachable!()
+    };
+    let ChainFact::E3Requested { params, .. } = &mut event.fact else {
+        unreachable!()
+    };
+    params.committee_size = Size::Small.committee();
+    node.step(1, request);
+    node.step(2, finalized(2, e3(1), (1..=19).map(address).collect()));
+    let ready = |count| {
+        let mut dealers: Vec<_> = (1..=count)
+            .map(|n| Dealer {
+                member: address(n),
+                contribution: B256::ZERO,
+            })
+            .collect();
+        dealers.sort_by_key(|dealer| dealer.member);
+        Input::Peer(PeerMessage {
+            e3: e3(1),
+            sender: address(2),
+            body: Body::Dkg(DkgMessage::Ready(dealers)),
+        })
+    };
+    node.step(3, ready(14));
+    let before = facts(&node, Some(&e3(1)), me, &names);
+    node.step(4, ready(15));
+    let (after, _) = changed(before, facts(&node, Some(&e3(1)), me, &names));
+    let updated = after
+        .iter()
+        .find(|f| f.name.contains("op 2") && f.was.is_some())
+        .unwrap();
+    assert!(updated.value.contains("op 15"));
+    assert!(!updated.was.as_ref().unwrap().contains("op 15"));
+}
+
+#[test]
+fn a_key_cutoff_failure_groups_the_tick_under_encryption_keys() {
+    use crate::view::{step_part, Part};
+    use e3_protocol::{
+        node::{Input, Node},
+        testing::{finalized, requested, TIMING},
+        Machine,
+    };
+    let mut node = Node::new(address(1));
+    node.step(1, requested(1, e3(1)));
+    node.step(2, finalized(2, e3(1), (1..=3).map(address).collect()));
+    let cutoff = TIMING.key_cutoff();
+    let idle = node.step(cutoff - 1, Input::Tick);
+    assert_eq!(step_part(&Input::Tick, &idle), None);
+    let failed = node.step(cutoff, Input::Tick);
+    assert_eq!(step_part(&Input::Tick, &failed), Some(Part::EncryptionKey));
 }
 
 #[test]
@@ -759,6 +1331,23 @@ fn an_e3_has_not_ended_while_a_node_has_yet_to_read_it() {
         .expect("a lag");
     ended(&mut world);
     assert!(world.state(0).now > 86_400);
+    // The late reader took the very same log. Its delivery still has its own time and row ID.
+    let reads: Vec<_> = world
+        .events()
+        .iter()
+        .filter_map(|event| match &event.body {
+            Body::Step(step) if step.input.name == "E3Requested" => {
+                Some((event, step.log.unwrap()))
+            }
+            _ => None,
+        })
+        .collect();
+    let (last, position) = reads.last().unwrap();
+    assert_eq!(last.lane, 2);
+    assert_eq!(reads.len(), 4);
+    assert!(reads[..3]
+        .iter()
+        .all(|(early, log)| log == position && early.at < last.at && early.id < last.id));
 }
 
 #[test]
@@ -915,12 +1504,12 @@ fn a_member_outside_the_roster_collects_shares_once_it_has_the_ciphertext() {
     let item = step_until(&mut world, "the ciphertext's fetch", &fetch);
     assert_eq!(
         label(&world).as_deref(),
-        Some("9 · waiting for the ciphertext")
+        Some("decryption · fetching the ciphertext")
     );
     landed(&mut world, item);
     assert_eq!(
         label(&world).as_deref(),
-        Some("9 · no key: collecting shares")
+        Some("decryption · no key share: it collects shares")
     );
 }
 

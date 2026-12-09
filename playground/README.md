@@ -1,9 +1,9 @@
 # Ciphernode playground
 
-A committee of simulated operators in one process, drawn in the browser. Each operator runs the v2
-node's real `Node` machine inside the real `Engine`. Everything between them is in flight until you
-deliver it: gossip, job results, signatures, transactions, chain logs and timers. You can deliver
-one thing at a time and see the step it causes, or break things and watch the node recover.
+A committee makes a public key together, then decrypts a result without any one member holding the
+whole secret key. One such requested computation is an **E3**. Deliver a message, a job result or a
+chain fact and see what the receiving node does next. You can stop an operator, split the network
+or stall a writer and follow the same E3 through recovery.
 
 ```sh
 cargo run -p e3-playground            # then open http://127.0.0.1:4747/
@@ -13,16 +13,15 @@ cargo run -p e3-playground -- --open  # or let it open the browser
 `--port PORT` picks another port. Without it, the playground takes 4747, or any free port if 4747 is
 taken. The first build compiles the workspace's shared crates (see the main README).
 
-A Small committee takes thousands of deliveries. A debug build runs one from its request to its
-plaintext in about 10 s, a release build (`cargo run --release -p e3-playground`) in about 2.
+A Small committee takes thousands of deliveries. Use **Run to** for a milestone;
+`cargo run --release -p e3-playground` runs long scenarios faster than a debug build.
 
 ## On the web
 
 The playground is also published, with the book, at
 <https://theinterfold.github.io/ciphernode/playground/>. There it has no server: the page starts a
 worker that runs a world of its own, the same Rust built to WebAssembly, so each visitor, and each
-tab, starts with a fresh world, and saved runs stay in that visitor's browser. A Small committee
-runs from its request to its key in about 4 s there.
+tab, starts with a fresh world, and saved runs stay in that visitor's browser.
 
 `python3 docs/site.py` builds the published site into `target/site`: the explorer with the book, the
 playground's page, and its world, built with `wasm-pack` for the `wasm32-unknown-unknown` target
@@ -38,19 +37,23 @@ of the page. The second starts a new world and follows one E3 from its request t
 stopping at each phase on the row where it happens. A first visit offers the tour once.
 
 - **Lanes.** The chain is on the left, then one column per operator. Once the focused E3 has a
-  committee, the operators follow its party order, party 0 first. Time runs down. Each row is one
-  thing delivered. In an operator's lane it is an input that the engine applied in one step. In the
-  chain lane it is a call that landed on the contracts. A mark's shape and color say what the input
-  was. After the arrow, a row lists what the step asked for, one label for each kind: two
-  `Run CheckShares` read `Run CheckShares ×2`. **How to read this** in the page has the full key.
+  committee, the operators follow its party order, party 0 first. Time runs down. Each row shows
+  one event name. For example, select `EncryptionKeyProof` in an operator's lane to read how it
+  received its signature and announced its encryption key.
+- **Headings.** Fold Selection, any of the eight steps of distributed key generation (DKG), or
+  Decryption. Each heading starts at its first delivery. Steps overlap: if DKG 5 continues after
+  DKG 7 starts, its later rows still sit at their own times. Operators that read the same chain
+  fact share one heading, even when one reads it late. Open it for individual reads and wires.
+  The inspector's links, lane arrows and **J/K** open the exact delivery, including a folded one.
+  A read during catch-up links to both the restart and the original chain fact.
 - **Wires.** A wire joins a row to the row that sent what it delivered. Messages run between lanes.
   Jobs and signatures loop back into their own lane. Chain logs fan out from the chain lane. A
   dashed wire is still in flight: it ends in the band below the lanes.
 - **The band.** What is in flight for each lane, in delivery order. Click an item to deliver it
   next, delay it, duplicate it, drop it, or fail a blob fetch.
-- **Lane heads.** One card per operator. Its badge is its party in the focused E3 (P0 aggregates;
-  a dash when the lottery left it out), a dot says whether it is up, and a track shows where it is:
-  ticket, key, shares, roster, keyshare, decryption, done. Below are its journal, outbox and next
+- **Lane heads.** One card per operator. Its badge is its place in the focused E3's committee:
+  P0 is first to aggregate; a dash means the lottery left it out. A dot says whether it is up, and a track shows where it is:
+  from its ticket through key generation to decryption. Below are its journal, outbox and next
   deadline, and flags for its faults and what it published. **+ E3** in the chain's lane requests
   another E3; the page follows it once its request lands.
 - **The console.** At the bottom, every control. A screen shows the virtual time, how much is in
@@ -60,14 +63,14 @@ stopping at each phase on the row where it happens. A first visit offers the tou
   time 0 after a second click). With Follow on, the board scrolls to each delivery, however far
   you have scrolled, and the card of the node that took it flashes. A key that can do nothing now
   is greyed out, and says why on hover.
-- **The inspector.** **Step** tells the selected row in one sentence, then folds the details: what
-  came in, what the node did and where each effect went, what the engine committed with the outbox
-  after it, and the node's state, rebuilt from its journal. **E3** has the focused E3's phases on
-  chain, with how long each took: Requested, until its committee is chosen; DKG, until its key is
-  published; FHE Computation, until the ciphertext is published; and Decryption, until the result is
-  published. Complete is the four together. Then come its committee in party order and its terms.
-  **In flight** lists everything still on the way, with one bar of actions for the item you pick.
-  Each part links to its section of the book.
+- **The inspector.** **Step** shows what came in and why the node acted. Its state card is for
+  that instant, rebuilt from that operator's journal: what it was doing, what it held, the work
+  still in its outbox, its next wake-up, and which facts changed. If that delivery also passed
+  another E3's deadline, **State for** lets you inspect either E3 at the same journal entry.
+  **Show raw state** opens the selected E3's full tree. Open **What survives a restart** for
+  the journal entry, snapshot and outbox write.
+  **E3** shows the committee, its terms, and the time spent in selection, key generation, encrypted
+  computation and decryption. **In flight** lists what is still on the way.
 
 Click an operator's name for its faults and its own settings: crash and restart it, take it down,
 have it deal shares whose proof fails, drain it, stall its chain writer, make it read the chain
@@ -86,23 +89,26 @@ late, cut it off from the network, or change its tickets for the next request.
 The network and the timing apply at once to what is sent from then on. The rest is kept in the
 browser.
 
-**Scenarios ▴** sets up a scenario and pauses. So does a link to `/#scenario/<id>`, and every such
-link opens in the same playground tab. The book's See it run sections use them;
+**Scenarios ▴** sets the scene, pauses and opens **Watch**. Each checklist item links to the book.
+It gets a check and a link to a particular row only when that run records the observation. A writer
+holding a call to publish the key, for example, leaves the publication unchecked until the chain
+actually accepts a key. A link to `/#scenario/<id>` starts the same scenario in the playground
+tab. The book's See it run sections use these links;
 `docs/explorer/generate.py` fails if the book names an id that `web/app.js` does not define.
 
 | Scenario                          | Link               | What it shows                                                       | Book          |
 | --------------------------------- | ------------------ | ------------------------------------------------------------------- | ------------- |
-| A quiet E3                        | `quiet`            | Selection, the eight DKG steps and decryption, as Appendix E        | 3, 6, 8, 9, E |
-| Crash the aggregator              | `aggregator-crash` | Replay, results that die with the process, the catch-up             | 4, 12         |
-| A dealer cheats                   | `dealer-cheats`    | A failing C2a proof, the accusation, the votes, the slash           | 10, 15        |
-| The key publisher's writer stalls | `writer-stalls`    | The outbox holds its call; the next member takes over               | 8, 13         |
-| A member is down through the DKG  | `member-down`      | Lost gossip, a roster without it, its catch-up                      | 7, 8          |
-| The network splits                | `network-split`    | A member that runs but cannot reach the others; a roster without it | 7, 14         |
-| An operator drains                | `operator-drains`  | No ticket from a draining operator; another takes its seat          | 6, 16         |
-| Slow proofs                       | `slow-proofs`      | Proofs that take minutes, and a DKG that stretches over its window  | 8, 15         |
-| The requester never computes      | `no-ciphertext`    | Failure in turns, settlement, and every node letting the E3 go      | 11            |
-| A lossy Micro committee           | `lossy-micro`      | Re-sends that make up for lost and duplicated messages              | 7, 17         |
-| A Small committee                 | `small-committee`  | 19 of 22 operators, a roster of 14 dealers, 10 shares to decrypt    | 8             |
+| A quiet E3                        | `quiet`            | Selection, the eight DKG steps and decryption, as Appendix E        | 1, 2, 3, E    |
+| Crash the aggregator              | `aggregator-crash` | Replay, results that die with the process, the catch-up             | 2             |
+| A dealer cheats                   | `dealer-cheats`    | A failing C2a proof, the accusation, the votes, the slash           | 3, 4          |
+| The key publisher's writer stalls | `writer-stalls`    | The outbox holds its call; the next member takes over               | 3, 5          |
+| A member is down through the DKG  | `member-down`      | Lost gossip, a roster without it, its catch-up                      | 3             |
+| The network splits                | `network-split`    | A member that runs but cannot reach the others; a roster without it | 6             |
+| An operator drains                | `operator-drains`  | No ticket from a draining operator; another takes its seat          | 7             |
+| Slow proofs                       | `slow-proofs`      | Proofs that take minutes, and a DKG that stretches over its window  | 4             |
+| The requester never computes      | `no-ciphertext`    | Failure in turns, settlement, and every node letting the E3 go      | 1, 3          |
+| A lossy Micro committee           | `lossy-micro`      | Re-sends that make up for lost and duplicated messages              | 6, 7          |
+| A Small committee                 | `small-committee`  | 19 of 22 operators, a roster of 14 dealers, 10 shares to decrypt    | 3             |
 
 ## What is real
 
@@ -134,8 +140,9 @@ gossip message and call takes a second. **Settings** changes all of these.
 **Save or share**, at the top of the page, keeps a run or hands it on. A run travels as its recipe:
 the setup it started from, then each move since, such as how many things were delivered, a crash, a
 network change, or a delay on one item in flight. The world is deterministic, so the recipe rebuilds
-the same world at the same moment, with the E3 and the row you had selected. The server keeps it as
-you go, at `/api/recipe`.
+the same world at the same moment, with the E3 and the row you had selected. When you share a
+scenario, the checklist is rebuilt from the replayed events. The server keeps the recipe as you
+go, at `/api/recipe`.
 
 A run carries everything that belongs to the world: its operators and seed, the terms of each E3
 requested, the network and timing settings and every change to them, and every fault and action. It

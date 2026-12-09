@@ -23,7 +23,7 @@ pub use report::{Body, Event, TxView};
 use crate::{
     contracts::{Contracts, RELEASE_DELAY},
     settings::{Network, Setup, Span, Terms, Timing},
-    view::{self, e3_number, Label, Names},
+    view::{self, e3_number, After, Change, Label, Names, OtherE3, Part, Turn},
 };
 use alloy_primitives::{Address, B256, U256};
 use e3_engine::{EffectKey, Engine, MemoryStore, Pending, Store};
@@ -80,7 +80,7 @@ enum What {
     },
     /// The node's timer, at the machine's next deadline.
     Tick { to: usize },
-    /// The chain reader has read every confirmed log once since the node started.
+    /// The chain reader has reached the confirmed head it can see after this start.
     CaughtUp { to: usize },
     /// A call the contracts execute when it lands.
     Tx { from: Party, call: Box<Call> },
@@ -181,6 +181,8 @@ pub struct Operator {
     reads_until: UnixSecs,
     /// Every input the engine journaled, with its time, from the first.
     journal: Vec<(UnixSecs, Input)>,
+    /// Every message the node sent, by its ID: one that goes out once more is a re-send.
+    gossiped: BTreeSet<B256>,
     /// The E3s this node held at some point.
     held_e3s: BTreeSet<E3Id>,
 }
@@ -254,8 +256,9 @@ pub struct World {
     /// Each step's operator and place in its journal, by event.
     steps: BTreeMap<u64, (usize, usize)>,
     requested: u64,
-    /// Gossip the network lost in the step being applied: the lane, the message, its E3, and why.
-    lost: Vec<(u64, Label, E3Id, &'static str)>,
+    /// Gossip the network lost in the step being applied: the lane, the message, its E3, the step
+    /// of the protocol it belongs to, and why.
+    lost: Vec<(u64, Label, E3Id, Option<Part>, &'static str)>,
     /// While the registry is set up at time 0.
     setting_up: bool,
     /// Every move since the setup, in order: the world's recipe.
@@ -337,6 +340,7 @@ impl World {
                     tick_for: None,
                     reads_until: 0,
                     journal: Vec::new(),
+                    gossiped: BTreeSet::new(),
                     held_e3s: BTreeSet::new(),
                 }
             })
@@ -421,6 +425,8 @@ impl World {
             item: None,
             sent: None,
             setup: true,
+            part: None,
+            did: String::new(),
             summary: String::new(),
             body: Body::Tx(TxView {
                 from: "governance".into(),
@@ -671,6 +677,8 @@ impl World {
                     item: None,
                     sent: None,
                     setup: false,
+                    part: None,
+                    did: String::new(),
                     summary: String::new(),
                     body: Body::Offline { abandoned },
                 });
@@ -688,7 +696,7 @@ impl World {
         let to = self.index(number)?;
         self.operators[to].stalled = stalled;
         let text = match stalled {
-            true => format!("op {number}'s chain writer stalls: its calls stay in the outbox"),
+            true => "has a stalled chain writer from now on: its calls stay in its outbox".into(),
             false => {
                 let held = std::mem::take(&mut self.operators[to].held);
                 let count = held.len();
@@ -707,7 +715,13 @@ impl World {
                         },
                     );
                 }
-                format!("op {number}'s chain writer runs again: it sends {count} held calls")
+                match count {
+                    0 => "has its chain writer back: it held no call".to_owned(),
+                    1 => "has its chain writer back: it sends the call it held".to_owned(),
+                    count => {
+                        format!("has its chain writer back: it sends the {count} calls it held")
+                    }
+                }
             }
         };
         self.note(number, text);
@@ -718,12 +732,10 @@ impl World {
         let to = self.index(number)?;
         self.operators[to].faulty = faulty;
         let text = match faulty {
-            true => {
-                format!("op {number} cheats: the shares it deals next carry a C2a proof that fails")
-            }
-            false => format!("op {number} deals honestly again"),
+            true => "cheats from now on: the shares it deals next carry a C2a proof that fails",
+            false => "deals honestly again",
         };
-        self.note(number, text);
+        self.note(number, text.into());
         Ok(())
     }
 
@@ -733,10 +745,11 @@ impl World {
             return Err("a chain lag is at most a day".into());
         }
         self.operators[to].lag = lag;
-        self.note(
-            number,
-            format!("op {number} now reads each log {lag} s after its block"),
-        );
+        let text = match lag {
+            0 => "reads each chain log as soon as it is confirmed again".to_owned(),
+            lag => format!("reads each chain log {lag} s after its block from now on"),
+        };
+        self.note(number, text);
         Ok(())
     }
 
@@ -825,13 +838,19 @@ impl World {
         let mut item = self.queue.remove(&slot).expect("found above");
         match action {
             "drop" => {
-                let reason = format!("you dropped this {} in flight", view.kind);
+                let reason = "you dropped it in flight".to_owned();
                 let lane = view.lane;
+                let part = match &item.what {
+                    What::Input { input, .. } => view::input_part(input),
+                    What::Tx { call, .. } => Self::call_part(call),
+                    What::Tick { .. } | What::CaughtUp { .. } => None,
+                };
                 let input = Label {
                     kind: view.kind,
                     name: view.name,
                     from: view.from,
                     detail: view.detail,
+                    words: view.words,
                     link: None,
                 };
                 let id = self.next_event();
@@ -844,6 +863,8 @@ impl World {
                     item: Some(item.id),
                     sent: Some(item.sent),
                     setup: false,
+                    part,
+                    did: String::new(),
                     summary: String::new(),
                     body: Body::Lost { input, reason },
                 });
@@ -908,12 +929,15 @@ impl World {
 
     fn push(&mut self, mut event: Event) {
         debug_assert_eq!(event.id, self.next_event());
-        if event.summary.is_empty() {
-            event.summary = self.summarize(&event);
+        if event.did.is_empty() {
+            let told = self.tell(&event);
+            event.did = told.did;
+            event.summary = told.story;
         }
         self.events.push(event);
     }
 
+    /// A row for a change the reader made to operator `lane`: `text` follows its name.
     fn note(&mut self, lane: u64, text: String) {
         let id = self.next_event();
         self.push(Event {
@@ -925,6 +949,8 @@ impl World {
             item: None,
             sent: None,
             setup: false,
+            part: None,
+            did: String::new(),
             summary: String::new(),
             body: Body::Note { text },
         });
@@ -989,10 +1015,12 @@ impl World {
                     item: Some(item.id),
                     sent: Some(item.sent),
                     setup: false,
+                    part: view::input_part(&input),
+                    did: String::new(),
                     summary: String::new(),
                     body: Body::Lost {
                         input: view::input(&input, &self.names),
-                        reason: format!("op {lane} was down"),
+                        reason: "it was down".into(),
                     },
                 });
             }
@@ -1008,7 +1036,7 @@ impl World {
                 let id = self.next_event();
                 let lane = self.operators[to].number;
                 let reason = format!(
-                    "the network's split was between op {} and op {lane}",
+                    "the network was split between op {} and op {lane} when it came",
                     self.operators[from].number
                 );
                 self.push(Event {
@@ -1020,6 +1048,8 @@ impl World {
                     item: Some(item.id),
                     sent: Some(item.sent),
                     setup: false,
+                    part: view::input_part(&input),
+                    did: String::new(),
                     summary: String::new(),
                     body: Body::Lost {
                         input: view::input(&input, &self.names),
@@ -1063,6 +1093,8 @@ impl World {
                         item: Some(item.id),
                         sent: Some(item.sent),
                         setup: self.setting_up,
+                        part: view::input_part(&input),
+                        did: String::new(),
                         summary: String::new(),
                         body: Body::Refused {
                             input: view::input(&input, &self.names),
@@ -1093,9 +1125,9 @@ impl World {
         let operator = &mut self.operators[to];
         let engine = operator.engine.take().expect("a running node");
         // Every step first applies the deadlines that have passed; a tick applies only those.
-        let mut probe = engine.machine().clone();
+        let was = engine.machine().clone();
+        let mut probe = was.clone();
         let passed = probe.step(now, Input::Tick);
-        let before = e3.and_then(|e3| view::phase(engine.machine(), &e3));
         let stepped = match answers {
             Some(answer) => engine.answer(now, input.clone(), answer.key),
             None => engine.apply(now, input.clone()),
@@ -1123,21 +1155,27 @@ impl World {
                 ..
             }) if !members.contains(&operator.address)
         );
-        let mut story = view::step_story(
-            operator.number,
-            &input,
-            admission.as_deref(),
-            &asked[..split],
-            &asked[split..],
-            &self.names,
-        );
+        let part = view::step_part(&input, &asked);
+        // The messages of this step that the node sent before: it sends them again.
+        let again: BTreeSet<B256> = asked
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Gossip(message) => Some(message.id()),
+                _ => None,
+            })
+            .filter(|id| operator.gossiped.contains(id))
+            .collect();
         operator.engine = Some(engine);
         operator.journal.push((now, input));
         let seq = operator.journal.len() as u64;
         let node = operator.node().expect("up");
         let held: Vec<E3Id> = node.held().copied().collect();
+        // A timer can end or advance an E3 without emitting an effect to name it.
+        let e3 = e3
+            .or_else(|| pending.first().map(|p| p.effect.e3()))
+            .or_else(|| was.held().find(|id| node.e3(id).is_none()).copied())
+            .or_else(|| was.held().find(|id| was.e3(id) != node.e3(id)).copied());
         operator.held_e3s.extend(held);
-        let e3 = e3.or_else(|| pending.first().map(|p| p.effect.e3()));
         self.steps.insert(id, (to, seq as usize - 1));
         let mut views: Vec<EffectView> = pending
             .into_iter()
@@ -1148,28 +1186,59 @@ impl World {
         self.schedule_tick(to, matches!(item.what, What::Tick { .. }));
         let operator = &self.operators[to];
         let lane = operator.number;
-        let after = e3.and_then(|e3| view::phase(operator.node().expect("up"), &e3));
+        let node = operator.node().expect("up");
+        // Every input can pass another E3's deadline. Compare the input's E3 even if it is
+        // new here, and project other held E3s only if this journal entry changed their state.
+        let compare = |id: &E3Id| Change::between(&was, node, id, &operator.address, &self.names);
+        let change = e3.as_ref().map(compare).unwrap_or_default();
+        let other_e3s: Vec<_> = was
+            .held()
+            .filter(|id| Some(**id) != e3 && was.e3(id) != node.e3(id))
+            .map(|id| OtherE3 {
+                e3: e3_number(id),
+                change: compare(id),
+            })
+            .collect();
         // A step with no effects can still move the node on, or end its part in the E3.
-        const QUIET: &str = " Nothing follows from it yet.";
-        let quiet = story.ends_with(QUIET);
-        let left = before.is_some() && after.is_none();
-        if left || (quiet && before != after) {
-            if quiet {
-                story.truncate(story.len() - QUIET.len());
-            }
-            match (&after, left, outside) {
-                (_, true, true) => {
-                    story.push_str(" It is not on the committee, so it lets the E3 go.")
-                }
-                (_, true, false) => story.push_str(" It lets the E3 go."),
-                (Some(after), false, _) => story.push_str(&format!(" It moves on: {after}.")),
-                (None, false, _) => {}
-            }
-        }
+        let ending = match (&change.before, &change.after) {
+            (Some(_), None) if outside => After::NotSelected,
+            (Some(_), None) => After::LetGo,
+            (before, Some(after)) if before.as_ref() != Some(after) => After::Moved(after.clone()),
+            _ => After::Nothing,
+        };
+        let calls = views.iter().chain(&effects);
+        let held = calls.filter(|effect| effect.label.kind == "submit" && effect.status == "held");
+        // A step that only moves the aggregator on, or ends the node's part in the E3, belongs
+        // to that step of the protocol.
+        let ends = matches!(ending, After::LetGo | After::NotSelected);
+        let part = part
+            .or(change.handovers.first().map(|handover| handover.part))
+            .or(ends.then_some(Part::End));
+        let (_, input) = operator.journal.last().expect("journaled above");
+        let turn = Turn {
+            lane,
+            e3: e3.as_ref().map(e3_number),
+            input,
+            admission: admission.as_deref(),
+            deadlines: &asked[..split],
+            effects: &asked[split..],
+            held: held.count(),
+            again: &again,
+            handovers: &change.handovers,
+            other_e3s: &other_e3s,
+            after: ending,
+        };
+        let told = view::told(&turn, &self.names);
         let stored = operator.store.read().expect("a memory store reads");
         let step = StepView {
             seq,
             input: label,
+            log: match input {
+                Input::Chain(event) => Some(event.at),
+                _ => None,
+            },
+            change,
+            other_e3s,
             answers: answers.map(|answer| key_name(answer.key)),
             admission,
             deadlines: views,
@@ -1178,8 +1247,6 @@ impl World {
             snapshot: stored.snapshot.as_ref().is_some_and(|(at, _)| *at == seq),
             since_snapshot: stored.journal.len(),
             outbox: self.outbox(operator),
-            before,
-            after,
         };
         self.push(Event {
             id,
@@ -1190,7 +1257,9 @@ impl World {
             item: Some(item.id),
             sent: Some(item.sent),
             setup: self.setting_up,
-            summary: story,
+            part,
+            did: told.did,
+            summary: told.story,
             body: Body::Step(Box::new(step)),
         });
         self.report_losses(id);
@@ -1198,7 +1267,7 @@ impl World {
 
     /// A row for each gossip message the network lost in the step `cause`, in its peer's lane.
     fn report_losses(&mut self, cause: u64) {
-        for (lane, input, e3, reason) in std::mem::take(&mut self.lost) {
+        for (lane, input, e3, part, reason) in std::mem::take(&mut self.lost) {
             let id = self.next_event();
             self.push(Event {
                 id,
@@ -1209,6 +1278,8 @@ impl World {
                 item: None,
                 sent: Some(self.now),
                 setup: self.setting_up,
+                part,
+                did: String::new(),
                 summary: String::new(),
                 body: Body::Lost {
                     input,
@@ -1228,10 +1299,12 @@ impl World {
     ) -> EffectView {
         let mut view = EffectView {
             key: key_name(key),
+            e3: e3_number(&effect.e3()),
             label: view::effect(&effect, &self.names),
             items: Vec::new(),
             lost: Vec::new(),
             status: "sent",
+            repeated: false,
         };
         let answer = Some(Answer {
             key,
@@ -1271,8 +1344,13 @@ impl World {
             Effect::Gossip(message) => {
                 self.acknowledge(to, key);
                 view.status = "done";
+                if !self.operators[to].gossiped.insert(message.id()) {
+                    view.repeated = true;
+                    view.label.words = view::sent_again(&message, &self.names);
+                }
                 let announced = Input::Announced(message.clone());
                 let label = view::input(&announced, &self.names);
+                let part = view::input_part(&announced);
                 let from = self.network.link(self.operators[to].number);
                 for peer in 0..self.operators.len() {
                     // The network hands a share only to its recipient.
@@ -1282,8 +1360,14 @@ impl World {
                     let lane = self.operators[peer].number;
                     if !self.linked(to, peer) {
                         view.lost.push(lane);
-                        self.lost
-                            .push((lane, label.clone(), message.e3, "the network is split"));
+                        let lost = (
+                            lane,
+                            label.clone(),
+                            message.e3,
+                            part,
+                            "the network is split",
+                        );
+                        self.lost.push(lost);
                         continue;
                     }
                     // Each end's link can lose it as well as the network.
@@ -1291,8 +1375,8 @@ impl World {
                     let kept = (1.0 - self.network.drop) * (1.0 - from.drop) * (1.0 - link.drop);
                     if self.rng.random_bool(1.0 - kept) {
                         view.lost.push(lane);
-                        self.lost
-                            .push((lane, label.clone(), message.e3, "the network lost it"));
+                        let lost = (lane, label.clone(), message.e3, part, "the network lost it");
+                        self.lost.push(lost);
                         continue;
                     }
                     let copies = 1 + u32::from(self.rng.random_bool(self.network.duplicate));
@@ -1469,11 +1553,9 @@ impl World {
                 answers: Some(answer),
                 ..
             } if *target == to => {
-                let label = view::input(input, names);
                 abandoned.push(format!(
-                    "{} {} ({})",
-                    label.kind,
-                    label.name,
+                    "{} (entry {})",
+                    view::input_noun(input, names),
                     key_name(answer.key)
                 ));
                 false
@@ -1485,8 +1567,8 @@ impl World {
         operator.tick = None;
         operator.tick_for = None;
         for (key, submission) in std::mem::take(&mut operator.held) {
-            let (name, _, _) = view::transaction(&submission.transaction, names);
-            abandoned.push(format!("held call {name} ({})", key_name(key)));
+            let words = view::effect_phrase(&Effect::Submit(submission), names);
+            abandoned.push(format!("its held call: {words} (entry {})", key_name(key)));
         }
         abandoned
     }
@@ -1539,6 +1621,8 @@ impl World {
             item: None,
             sent: None,
             setup: false,
+            part: None,
+            did: String::new(),
             summary: String::new(),
             body: Body::Restart(RestartView {
                 why,
@@ -1605,10 +1689,12 @@ impl World {
                 self.acknowledge(to, key);
                 EffectView {
                     key: key_name(key),
+                    e3: e3_number(&effect.e3()),
                     label: view::effect(&effect, &self.names),
                     items: Vec::new(),
                     lost: Vec::new(),
                     status: "done",
+                    repeated: false,
                 }
             })
             .collect();
@@ -1625,6 +1711,8 @@ impl World {
             item: Some(item.id),
             sent: Some(item.sent),
             setup: false,
+            part: None,
+            did: String::new(),
             summary: String::new(),
             body: Body::CaughtUp { owed, over },
         });
@@ -1636,6 +1724,7 @@ impl World {
         let id = self.next_event();
         let now = self.now;
         let e3 = call.e3();
+        let part = Self::call_part(&call);
         let (name, detail) = self.call_label(&call);
         let title = self.call_title(from, &call);
         let (link, outcome) = match call {
@@ -1697,15 +1786,47 @@ impl World {
             .iter()
             .map(|fact| view::fact_phrase(fact, &self.names))
             .collect();
-        let summary = match (reason, logged.is_empty()) {
-            (Some(reason), _) => format!("{title} landed, and the contracts refused it: {reason}."),
-            (None, true) => {
-                format!("{title} landed. The contracts took it, and logged nothing the nodes read.")
-            }
-            (None, false) => format!(
-                "{title} landed. The contracts logged {}.",
-                view::list(&logged)
+        let (did, summary) = match (reason, logged.as_slice()) {
+            (Some(reason), _) => (
+                format!("refused {title}: {reason}"),
+                format!(
+                    "The chain refused {title}: {reason}. Whoever sent it learns that only from \
+                     what the chain logs, or does not."
+                ),
             ),
+            (None, []) => (
+                format!("took {title}"),
+                format!("The chain took {title}. It logged nothing that the nodes read."),
+            ),
+            // A request is logged as it came.
+            (None, [same]) if *same == title => (
+                format!("took {title}, and logged it"),
+                format!("The chain took {title}, and logged it. Every node reads that log."),
+            ),
+            (None, logged) => {
+                let logged = view::list(logged);
+                let did = match facts.first() {
+                    Some(ChainFact::KeyPublished { .. }) => {
+                        format!("accepted the committee key from {}", self.party_name(from))
+                    }
+                    Some(ChainFact::StageChanged {
+                        stage: Stage::Complete,
+                        ..
+                    }) => {
+                        format!(
+                            "accepted the plaintext from {} and completed the E3",
+                            self.party_name(from)
+                        )
+                    }
+                    _ => format!("logged {logged}"),
+                };
+                (
+                    did,
+                    format!(
+                        "The chain took {title}, and logged {logged}. Every node reads that log."
+                    ),
+                )
+            }
         };
         let mut views = Vec::new();
         for fact in facts {
@@ -1725,6 +1846,8 @@ impl World {
             item: Some(item.id),
             sent: Some(item.sent),
             setup: false,
+            part,
+            did,
             summary,
             body: Body::Tx(TxView {
                 from: self.party_name(from),
@@ -1808,8 +1931,10 @@ impl World {
                 self.read(to, event.clone(), visible, cause)
             })
             .collect();
+        let log = event.at;
         self.log.push(event);
         FactView {
+            log,
             name,
             detail,
             phrase,

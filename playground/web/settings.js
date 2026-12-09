@@ -409,8 +409,8 @@ function networkSettings() {
 }
 
 const TIMES = [
-  ["proving", "Making a proof", "keys, shares, decryption keys, folds, aggregates"],
-  ["checking", "Checking a member", "its key, shares, keyshare or decryption share"],
+  ["proving", "Making a proof", "proofs for keys, shares and results; folding proofs together"],
+  ["checking", "Checking a member", "its encryption key, shares it dealt, share of the public key or decryption share"],
   ["fetching", "Fetching", "a peer's blobs, the ciphertext, an eligibility read"],
   ["inclusion", "A call reaching its block", "from the writer's submission to the chain"],
 ];

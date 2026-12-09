@@ -26,7 +26,7 @@ function itemLink(kind, id, className) {
   return anchor;
 }
 
-// A hash names a view, and for a book page also a section: #book/08-dkg/4-the-roster.
+// A hash names a view, and for a book page also a section: #book/03-the-protocol/4-the-roster.
 function route(hash) {
   const [kind, id, section] = hash.slice(1).split("/");
   if (Object.hasOwn(items, kind) && Object.hasOwn(items[kind], id)) return { kind, id, section };

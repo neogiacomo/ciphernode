@@ -4,17 +4,29 @@
 // without even the implied warranty of MERCHANTABILITY
 // or FITNESS FOR A PARTICULAR PURPOSE.
 
-//! What the browser shows of the protocol's values: a short name and a line of detail for each
-//! input, effect and chain fact, with operators by number, and the book's section about it.
+//! What the browser shows of the protocol's values: a short name, a line of detail and a few plain
+//! words for each input, effect and chain fact, with operators by number, the step of the protocol
+//! it belongs to, and the book's section about it.
+
+mod facts;
+mod tree;
+mod words;
+
+pub use facts::{changed, facts, Fact};
+pub use tree::Tree;
+pub use words::{
+    effect_phrase, fact_phrase, failure, flight_noun, input_noun, kind_name, list, proof_name,
+    proof_words, sent_again, told, After, Told, Turn,
+};
 
 use alloy_primitives::Address;
 use e3_protocol::{
     accusation::{AccusationMessage, AccusationWork, AccusationWorkResult, Verdict},
     decryption::{DecryptionWork, DecryptionWorkResult},
-    dkg::{DkgMessage, DkgWork, DkgWorkResult},
+    dkg::{DkgFailure, DkgMessage, DkgSignature, DkgWork, DkgWorkResult},
     node::{
-        Body, ChainFact, Effect, Input, Kind, Node, Noted, PeerMessage, Purpose, Transaction, Work,
-        WorkResult,
+        Body, ChainFact, Effect, Input, Kind, Node, Noted, PeerMessage, Purpose, Stage,
+        Transaction, Work, WorkResult, E3,
     },
     E3Id,
 };
@@ -37,87 +49,114 @@ const fn link(page: &'static str, section: &'static str, title: &'static str) ->
     })
 }
 
-pub const STEP: Option<Link> = link("03-the-machine", "one-step", "3 · One step");
-pub const SIGNING: Option<Link> = link("03-the-machine", "make-sign-send", "3 · Make, sign, send");
+pub const STEP: Option<Link> = link(
+    "02-the-architecture",
+    "time-is-an-input",
+    "2 · Time is an input",
+);
+pub const SIGNING: Option<Link> = link(
+    "02-the-architecture",
+    "a-machine-that-only-decides",
+    "2 · A machine that only decides",
+);
 pub const FETCHING: Option<Link> = link(
-    "07-messages",
+    "06-the-network",
     "fetching-the-blobs",
-    "7 · Fetching the blobs",
+    "6 · Fetching the blobs",
 );
 const REGISTRY: Option<Link> = link(
-    "06-selection",
+    "03-the-protocol",
     "the-nodes-copy-of-the-registry",
-    "6 · The node's copy of the registry",
+    "3 · The node's copy of the registry",
 );
 const TICKETS: Option<Link> = link(
-    "06-selection",
+    "03-the-protocol",
     "from-request-to-ticket",
-    "6 · From request to ticket",
+    "3 · From request to ticket",
 );
 const FINALIZE: Option<Link> = link(
-    "06-selection",
+    "03-the-protocol",
     "after-the-ticket-deadline",
-    "6 · After the ticket deadline",
+    "3 · After the ticket deadline",
 );
-const DKG_SHAPE: Option<Link> = link("08-dkg", "the-shape", "8 · The DKG");
-const DKG_KEY: Option<Link> = link("08-dkg", "1-encryption-key", "8.1 · Encryption key");
-const DKG_SHARES: Option<Link> = link("08-dkg", "2-shares", "8.2 · Shares");
-const DKG_READY: Option<Link> = link("08-dkg", "3-ready", "8.3 · Ready");
-const DKG_ROSTER: Option<Link> = link("08-dkg", "4-the-roster", "8.4 · The roster");
-const DKG_DECRYPTION_KEY: Option<Link> = link("08-dkg", "5-decryption-key", "8.5 · Decryption key");
-const DKG_KEYSHARE: Option<Link> = link("08-dkg", "6-keyshare", "8.6 · Keyshare");
-const DKG_FOLD: Option<Link> = link("08-dkg", "7-node-fold", "8.7 · Node fold");
-const DKG_COMMITTEE_KEY: Option<Link> =
-    link("08-dkg", "8-the-committee-key", "8.8 · The committee key");
+const DKG_SHAPE: Option<Link> = link("03-the-protocol", "the-dkg", "3 · The DKG");
+const DKG_KEY: Option<Link> = link(
+    "03-the-protocol",
+    "1-encryption-key",
+    "3 · DKG 1 · Encryption key",
+);
+const DKG_SHARES: Option<Link> = link("03-the-protocol", "2-shares", "3 · DKG 2 · Shares");
+const DKG_READY: Option<Link> = link("03-the-protocol", "3-ready", "3 · DKG 3 · Ready");
+const DKG_ROSTER: Option<Link> = link("03-the-protocol", "4-the-roster", "3 · DKG 4 · The roster");
+const DKG_DECRYPTION_KEY: Option<Link> = link(
+    "03-the-protocol",
+    "5-the-secret-key-share",
+    "3 · DKG 5 · The secret key share",
+);
+const DKG_KEYSHARE: Option<Link> = link(
+    "03-the-protocol",
+    "6-share-of-the-public-key",
+    "3 · DKG 6 · Share of the public key",
+);
+const DKG_FOLD: Option<Link> = link("03-the-protocol", "7-node-fold", "3 · DKG 7 · Node fold");
+const DKG_COMMITTEE_KEY: Option<Link> = link(
+    "03-the-protocol",
+    "8-the-committee-key",
+    "3 · DKG 8 · The committee key",
+);
 const DKG_STOPS: Option<Link> = link(
-    "08-dkg",
+    "03-the-protocol",
     "when-a-dkg-stops-here",
-    "8 · When a DKG stops here",
+    "3 · When a DKG stops here",
 );
 const AUTHORITY: Option<Link> = link(
-    "09-decryption",
+    "03-the-protocol",
     "one-chain-fact-is-the-authority",
-    "9 · One chain fact is the authority",
+    "3 · One chain fact is the authority",
 );
 const CIPHERTEXT: Option<Link> = link(
-    "09-decryption",
-    "the-ciphertext-is-an-effect",
-    "9 · The ciphertext is an effect",
+    "03-the-protocol",
+    "the-ciphertext-is-fetched",
+    "3 · The ciphertext is fetched",
 );
 const DECRYPTION_SHARES: Option<Link> = link(
-    "09-decryption",
+    "03-the-protocol",
     "any-member-can-aggregate",
-    "9 · Any member can aggregate",
+    "3 · Any member can aggregate",
 );
 const AGGREGATION: Option<Link> = link(
-    "09-decryption",
+    "03-the-protocol",
     "what-the-aggregator-checks",
-    "9 · What the aggregator checks",
+    "3 · What the aggregator checks",
 );
 const FAULT: Option<Link> = link(
-    "10-accusations",
+    "03-the-protocol",
     "what-counts-as-a-fault",
-    "10 · What counts as a fault",
+    "3 · What counts as a fault",
 );
-const ACCUSER: Option<Link> = link("10-accusations", "the-accuser", "10 · The accuser");
-const VOTERS: Option<Link> = link("10-accusations", "the-voters", "10 · The voters");
-const QUORUM: Option<Link> = link("10-accusations", "quorum", "10 · Quorum");
-const EXPULSION: Option<Link> = link("10-accusations", "expulsion", "10 · Expulsion");
+const ACCUSER: Option<Link> = link("03-the-protocol", "the-accuser", "3 · The accuser");
+const VOTERS: Option<Link> = link("03-the-protocol", "the-voters", "3 · The voters");
+const QUORUM: Option<Link> = link("03-the-protocol", "quorum", "3 · Quorum");
+const EXPULSION: Option<Link> = link("03-the-protocol", "expulsion", "3 · Expulsion");
 const FROZE: Option<Link> = link(
-    "10-accusations",
+    "03-the-protocol",
     "what-the-request-froze",
-    "10 · What the request froze",
+    "3 · What the request froze",
 );
-const TURNS: Option<Link> = link("11-endings", "duties-and-turns", "11 · Duties and turns");
+const TURNS: Option<Link> = link(
+    "03-the-protocol",
+    "duties-and-turns",
+    "3 · Duties and turns",
+);
 const COMPLETES: Option<Link> = link(
-    "11-endings",
+    "03-the-protocol",
     "when-the-chain-completes-an-e3",
-    "11 · When the chain completes an E3",
+    "3 · When the chain completes an E3",
 );
 const FAILS: Option<Link> = link(
-    "11-endings",
+    "03-the-protocol",
     "when-the-chain-fails-an-e3",
-    "11 · When the chain fails an E3",
+    "3 · When the chain fails an E3",
 );
 
 /// The operators by address, so values read with operator numbers.
@@ -188,26 +227,6 @@ pub fn variant(value: &impl Debug) -> String {
         .to_owned()
 }
 
-/// The variant that `Debug` prints after the first `field: ` in `printed`.
-pub fn field_variant<'a>(printed: &'a str, field: &str) -> Option<&'a str> {
-    let start = printed.find(&format!("{field}: "))? + field.len() + 2;
-    let rest = &printed[start..];
-    let end = rest
-        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .unwrap_or(rest.len());
-    Some(&rest[..end])
-}
-
-/// What a decryption prints for one of its fields after its roster, from the field's value on. The
-/// roster comes just before its key and ciphertext, and holds only addresses.
-fn printed_after<'a>(printed: &'a str, field: &str) -> Option<&'a str> {
-    let after = printed
-        .find("roster: ")
-        .map_or(printed, |at| &printed[at..]);
-    let pattern = format!(", {field}: ");
-    after.find(&pattern).map(|at| &after[at + pattern.len()..])
-}
-
 pub fn e3_number(e3: &E3Id) -> u64 {
     e3.number.saturating_to()
 }
@@ -216,14 +235,25 @@ pub fn e3_number(e3: &E3Id) -> u64 {
 #[derive(Clone, Debug, Serialize)]
 pub struct Label {
     pub kind: &'static str,
+    /// Its name in the code.
     pub name: String,
     /// The operator it came from, if one did.
     pub from: Option<u64>,
     pub detail: String,
+    /// The same in plain words: an input as a thing ("op 3's shares"), an effect as what the node
+    /// did ("started checking op 3's shares").
+    pub words: String,
     pub link: Option<Link>,
 }
 
 pub fn input(input: &Input, names: &Names) -> Label {
+    Label {
+        words: input_noun(input, names),
+        ..input_label(input, names)
+    }
+}
+
+fn input_label(input: &Input, names: &Names) -> Label {
     match input {
         Input::Chain(event) => {
             let (name, detail, link) = fact(&event.fact, names);
@@ -232,6 +262,7 @@ pub fn input(input: &Input, names: &Names) -> Label {
                 name,
                 from: None,
                 detail,
+                words: String::new(),
                 link,
             }
         }
@@ -254,6 +285,7 @@ pub fn input(input: &Input, names: &Names) -> Label {
                 names.name(&failed.sender),
                 failed.attempt + 1
             ),
+            words: String::new(),
             link: FETCHING,
         },
         Input::Job(done) => {
@@ -263,6 +295,7 @@ pub fn input(input: &Input, names: &Names) -> Label {
                 name,
                 from: None,
                 detail,
+                words: String::new(),
                 link,
             }
         }
@@ -274,6 +307,7 @@ pub fn input(input: &Input, names: &Names) -> Label {
                 "{} signatures from the operator key",
                 signed.signatures.len()
             ),
+            words: String::new(),
             link: SIGNING,
         },
         Input::Fetched(_) => Label {
@@ -281,13 +315,15 @@ pub fn input(input: &Input, names: &Names) -> Label {
             name: "Ciphertext".into(),
             from: None,
             detail: "the ciphertext's bytes are in the blob store".into(),
+            words: String::new(),
             link: CIPHERTEXT,
         },
         Input::Tick => Label {
             kind: "tick",
             name: "Tick".into(),
             from: None,
-            detail: "the time the machine asked to be woken at".into(),
+            detail: "the node's timer fired".into(),
+            words: String::new(),
             link: STEP,
         },
         Input::Eligibility(answer) => Label {
@@ -298,6 +334,7 @@ pub fn input(input: &Input, names: &Names) -> Label {
                 Some(eligible) => format!("eligible: {}", names.list(eligible)),
                 None => "the read failed".into(),
             },
+            words: String::new(),
             link: TICKETS,
         },
         Input::Drain(draining) => Label {
@@ -305,6 +342,7 @@ pub fn input(input: &Input, names: &Names) -> Label {
             name: "Drain".into(),
             from: None,
             detail: format!("take new E3s: {}", !draining),
+            words: String::new(),
             link: None,
         },
     }
@@ -324,7 +362,11 @@ fn message_label(message: &PeerMessage, names: &Names) -> Label {
             accused,
             proof_type,
             ..
-        }) => format!("{}'s {proof_type:?} fails", names.name(accused)),
+        }) => format!(
+            "{}'s {} fails",
+            names.name(accused),
+            proof_name(*proof_type)
+        ),
         Body::Accusation(AccusationMessage::Vote(vote)) => {
             format!("{}'s vote", names.name(&vote.vote.voter))
         }
@@ -335,6 +377,7 @@ fn message_label(message: &PeerMessage, names: &Names) -> Label {
         name: format!("{kind:?}"),
         from: names.number(&message.sender),
         detail,
+        words: String::new(),
         link: message_link(kind),
     }
 }
@@ -362,18 +405,9 @@ fn purpose(purpose: &Purpose) -> String {
     }
 }
 
-/// A check's verdict in a few words.
-fn verdict(verdict: &Verdict) -> String {
-    match verdict {
-        Verdict::Valid => "valid".into(),
-        Verdict::Invalid => "invalid".into(),
-        Verdict::Fails(fault) => format!("its {:?} proof fails", fault.proof_type),
-    }
-}
-
 fn job_result(result: &WorkResult, names: &Names) -> (String, String, Option<Link>) {
     let checked = |who: &Address, what: &str, found: &Verdict| {
-        format!("{}'s {what}: {}", names.name(who), verdict(found))
+        format!("{}'s {what}: {}", names.name(who), words::verdict(found))
     };
     match result {
         WorkResult::Dkg(result) => {
@@ -431,7 +465,11 @@ fn job_result(result: &WorkResult, names: &Names) -> (String, String, Option<Lin
             proof_type, fails, ..
         }) => (
             "Verified".into(),
-            format!("{proof_type:?} {}", if *fails { "fails" } else { "holds" }),
+            format!(
+                "the {} proof {}",
+                proof_name(*proof_type),
+                if *fails { "fails" } else { "holds" }
+            ),
             VOTERS,
         ),
     }
@@ -484,8 +522,8 @@ fn work(work: &Work, names: &Names) -> (String, String, Option<Link>) {
                     format!("check {} decryption share", about(member)),
                     AGGREGATION,
                 ),
-                DecryptionWork::AggregatePlaintext { .. } => (
-                    "combine T + 1 shares into the plaintext".into(),
+                DecryptionWork::AggregatePlaintext { shares, .. } => (
+                    format!("combine {} checked shares into the plaintext", shares.len()),
                     AGGREGATION,
                 ),
             };
@@ -493,7 +531,7 @@ fn work(work: &Work, names: &Names) -> (String, String, Option<Link>) {
         }
         Work::Accusation(AccusationWork::Verify { proof_type, .. }) => (
             "Verify".into(),
-            format!("check the accused {proof_type:?} proof"),
+            format!("check the accused {} proof", proof_name(*proof_type)),
             VOTERS,
         ),
     }
@@ -521,8 +559,9 @@ pub fn transaction(transaction: &Transaction, names: &Names) -> (String, String,
             ..
         } => (
             format!(
-                "{}'s {proof_type:?}, with {} votes",
+                "{}'s {} proof, with {} votes",
                 names.name(accused),
+                proof_name(*proof_type),
                 votes.len()
             ),
             QUORUM,
@@ -658,54 +697,14 @@ pub fn effect(effect: &Effect, names: &Names) -> Label {
         name,
         from: None,
         detail,
+        words: effect_phrase(effect, names),
         link,
     }
 }
 
-/// Where operator `node` is with `e3`, in a few words, or `None` once it holds no state for it.
-pub fn phase(node: &Node, e3: &E3Id) -> Option<String> {
-    let state = node.e3(e3)?;
-    let summary = if let Some(decryption) = &state.decryption {
-        let printed = format!("{decryption:?}");
-        let own = field_variant(&printed, "own").unwrap_or("?");
-        let aggregation = field_variant(&printed, "aggregation").unwrap_or("Idle");
-        let failure = decryption.failure();
-        match (failure, aggregation) {
-            (Some(failure), _) => format!("decryption · failed: {failure:?}"),
-            (None, "Idle") => format!("decryption · share {own}"),
-            (None, aggregation) => format!("decryption · share {own} · aggregating: {aggregation}"),
-        }
-    } else if let Some(dkg) = &state.dkg {
-        let printed = format!("{dkg:?}");
-        match field_variant(&printed, "phase") {
-            Some("Failed") => match dkg.failure() {
-                Some(failure) => format!("DKG · failed: {failure:?}"),
-                None => "DKG · failed".into(),
-            },
-            Some(phase) => format!("DKG · {phase}"),
-            None => "DKG".into(),
-        }
-    } else {
-        let printed = format!("{state:?}");
-        match field_variant(&printed, "selection") {
-            Some("Ticketed") => match field_variant(&printed, "rank") {
-                Some(rank) => format!("selection · ticket in, rank {rank}"),
-                None => "selection · ticket in".into(),
-            },
-            Some(selection) => format!("selection · {selection}"),
-            None => "selection".into(),
-        }
-    };
-    Some(match state.stage {
-        e3_protocol::node::Stage::Complete => format!("complete · {summary}"),
-        e3_protocol::node::Stage::Failed => format!("failed · {summary}"),
-        _ => summary,
-    })
-}
-
 /// Where a node is with an E3, as a place on the track its lane's card draws: 0 the ticket, then
-/// the DKG's key (1), shares (2) and roster (3), the decryption key and keyshare (4), the
-/// decryption (5), and the end (6).
+/// the DKG's key (1), shares (2) and roster (3), the key share and the share of the public key
+/// (4), the decryption (5), and the end (6).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Progress {
     pub step: u8,
@@ -717,459 +716,450 @@ pub struct Progress {
     pub failed: bool,
 }
 
+/// Who aggregates one phase of an E3, as one node has it by its own clock: nodes can differ for a
+/// while, and no message says who took over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Round {
+    /// What the aggregator makes: `the roster`, `the key` or `the plaintext`.
+    pub phase: &'static str,
+    pub aggregator: Address,
+    /// Members whose time ran out in this phase, by this node's clock.
+    timed_out: Vec<Address>,
+    convicted: Vec<Address>,
+    expelled: Vec<Address>,
+}
+
+fn round(phase: &'static str, failover: &Tree, expelled: &Tree) -> Option<Round> {
+    Some(Round {
+        phase,
+        aggregator: failover.get("round").get("aggregator").address()?,
+        timed_out: failover.get("unresponsive").addresses(),
+        convicted: failover.get("convicted").addresses(),
+        expelled: expelled.addresses(),
+    })
+}
+
+/// Where a node is with an E3, and whom it takes for the aggregator of the work under way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub progress: Progress,
+    pub rounds: Vec<Round>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Handover {
+    pub part: Part,
+    pub took_over: bool,
+    pub words: String,
+}
+
+/// One E3's progress and handovers in a journal entry, even if its deadline passed on an
+/// input for another E3.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Change {
+    pub before: Option<String>,
+    pub after: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub handovers: Vec<Handover>,
+}
+
+impl Change {
+    pub fn between(was: &Node, node: &Node, id: &E3Id, me: &Address, names: &Names) -> Self {
+        let before = place(was, id);
+        let after = place(node, id);
+        let handovers = match (&before, &after) {
+            (Some(before), Some(after)) => handovers(me, before, after, names),
+            _ => Vec::new(),
+        };
+        Self {
+            before: before.map(|p| p.progress.label),
+            after: after.map(|p| p.progress.label),
+            handovers,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct OtherE3 {
+    pub e3: u64,
+    #[serde(flatten)]
+    pub change: Change,
+}
+
+/// What a step changed in whom the node takes for an aggregator, as things the node did, each
+/// with the step of the protocol it belongs to: "took over as the aggregator for the key: op 4's
+/// time ran out by its clock".
+fn handovers(me: &Address, before: &Place, after: &Place, names: &Names) -> Vec<Handover> {
+    let moved = after.rounds.iter().filter_map(|now| {
+        let was = before.rounds.iter().find(|was| was.phase == now.phase)?;
+        let from = was.aggregator;
+        if from == now.aggregator {
+            return None;
+        }
+        let who = names.name(&from);
+        let why = if now.timed_out.contains(&from) {
+            format!("{who}'s time ran out by its clock")
+        } else if now.expelled.contains(&from) {
+            format!("the chain expelled {who}")
+        } else if now.convicted.contains(&from) {
+            format!("it counts {who} as convicted")
+        } else {
+            format!("{who} aggregates no more")
+        };
+        let part = match now.phase {
+            "the roster" => Part::Roster,
+            "the key" => Part::CommitteeKey,
+            _ => Part::Decryption,
+        };
+        let told = match now.aggregator == *me {
+            true => format!("took over as the aggregator for {}: {why}", now.phase),
+            false => format!(
+                "moved on to {} as the aggregator for {}: {why}",
+                names.name(&now.aggregator),
+                now.phase
+            ),
+        };
+        Some(Handover {
+            part,
+            took_over: now.aggregator == *me,
+            words: told,
+        })
+    });
+    moved.collect()
+}
+
 /// Where operator `node` is with `e3`, as a place on its card's track, or `None` once it holds no
 /// state for it.
 pub fn progress(node: &Node, e3: &E3Id) -> Option<Progress> {
-    let state = node.e3(e3)?;
-    let at = |step, part, label: &str, failed| Progress {
+    place(node, e3).map(|place| place.progress)
+}
+
+/// Where operator `node` is with `e3`, or `None` once it holds no state for it.
+fn place(node: &Node, e3: &E3Id) -> Option<Place> {
+    Some(place_at(node.e3(e3)?, None))
+}
+
+/// Reuse the inspector's E3 tree when present. A lane card needs only the current phase.
+fn place_at(state: &E3, snapshot: Option<&Tree>) -> Place {
+    let mut rounds = Vec::new();
+    let at = |step, part, label: &str| Progress {
         step,
         part,
         label: label.into(),
-        failed,
+        failed: false,
+    };
+    let stopped = |step, part, label: String| Progress {
+        step,
+        part,
+        label,
+        failed: true,
     };
     let progress = if let Some(decryption) = &state.decryption {
-        let printed = format!("{decryption:?}");
-        let own = field_variant(&printed, "own").unwrap_or("Waiting");
-        let aggregation = field_variant(&printed, "aggregation").unwrap_or("Idle");
-        match (decryption.failure(), aggregation, own) {
-            (Some(failure), _, _) => at(5, "decryption", &format!("failed: {failure:?}"), true),
-            (None, "Checking", _) => at(5, "decryption", "9 · checking shares", false),
-            (None, "Combining", _) => at(5, "decryption", "9 · combining", false),
-            (None, "Submitted", _) => at(5, "decryption", "9 · plaintext sent", false),
-            // A member outside the roster has no key: it makes no share, and collects the others'.
-            // The chain's publication of the ciphertext comes first, and its bytes once fetched.
-            (None, _, "Waiting") => match (
-                printed_after(&printed, "ciphertext")
-                    .is_some_and(|value| value.starts_with("Some(Ciphertext { blob: Some(")),
-                printed_after(&printed, "key").is_some_and(|value| !value.starts_with("None")),
-            ) {
-                (false, _) => at(5, "decryption", "9 · waiting for the ciphertext", false),
-                (true, false) => at(5, "decryption", "9 · no key: collecting shares", false),
-                (true, true) => at(5, "decryption", "9 · ciphertext in", false),
-            },
-            (None, _, "Making") => at(5, "decryption", "9 · making its share", false),
-            (None, _, "Signing") => at(5, "decryption", "9 · signing its share", false),
-            (None, _, _) => at(5, "decryption", "9 · share sent", false),
+        let tree = match snapshot {
+            Some(tree) => tree.get("decryption"),
+            None => &Tree::of(decryption),
+        };
+        if tree.get("aggregation").variant() != "Submitted" {
+            rounds.extend(round(
+                "the plaintext",
+                tree.get("failover"),
+                tree.get("expelled"),
+            ));
+        }
+        let ciphertext = tree.get("ciphertext");
+        // The chain's publication of the ciphertext comes first, and its bytes once fetched. A
+        // member without a usable key share makes no share, and collects the others'.
+        let waiting = match (
+            ciphertext.is_unit(),
+            ciphertext.get("blob").is_unit(),
+            tree.get("key").is_unit(),
+        ) {
+            (true, _, _) => "key published · waiting for the ciphertext",
+            (false, true, _) => "decryption · fetching the ciphertext",
+            (false, false, true) => "decryption · no key share: it collects shares",
+            (false, false, false) => "decryption · ciphertext fetched",
+        };
+        let own = tree.get("own").variant();
+        match (decryption.failure(), tree.get("aggregation").variant(), own) {
+            (Some(failure), _, _) => stopped(
+                5,
+                "decryption",
+                format!("decryption stopped: {}", words::decryption_failure(failure)),
+            ),
+            (None, "Checking", _) => at(5, "decryption", "decryption · checking the shares"),
+            (None, "Combining", _) => at(5, "decryption", "decryption · combining the plaintext"),
+            (None, "Submitted", _) => at(
+                5,
+                "decryption",
+                "decryption · waiting for the chain to confirm the plaintext",
+            ),
+            (None, _, "Waiting") => at(5, "decryption", waiting),
+            (None, _, "Making") => at(5, "decryption", "decryption · making its share"),
+            (None, _, "Signing") => at(5, "decryption", "decryption · signing its share"),
+            (None, _, _) => at(5, "decryption", "decryption · share sent"),
         }
     } else if let Some(dkg) = &state.dkg {
-        let printed = format!("{dkg:?}");
-        match field_variant(&printed, "phase").unwrap_or("MakingKey") {
-            "Failed" => {
-                let why = dkg
-                    .failure()
-                    .map_or_else(|| "failed".into(), |failure| format!("failed: {failure:?}"));
-                at(1, "dkg", &why, true)
-            }
-            "MakingKey" => at(1, "dkg", "8.1 · making its key", false),
-            "SigningKey" => at(1, "dkg", "8.1 · signing its key", false),
-            "CollectingKeys" => at(1, "dkg", "8.1 · collecting keys", false),
-            "MakingShares" => at(2, "dkg", "8.2 · making shares", false),
-            "SigningShares" => at(2, "dkg", "8.2 · signing shares", false),
-            "Dealt" => at(3, "dkg", "8.3 · dealt, awaiting the roster", false),
-            "MakingDecryptionKey" => at(4, "dkg", "8.5 · making its decryption key", false),
-            "SigningDecryptionKey" => at(4, "dkg", "8.5 · signing its decryption key", false),
-            "DecryptionKeySent" => at(4, "dkg", "8.5 · decryption key sent", false),
-            "KeyshareSent" => at(4, "dkg", "8.6 · keyshare sent", false),
-            "Observing" => at(4, "dkg", "8.5 · outside the roster", false),
-            other => at(1, "dkg", other, false),
+        let tree = match snapshot {
+            Some(tree) => tree.get("dkg"),
+            None => &Tree::of(dkg),
+        };
+        let rosters = tree.get("rosters");
+        // The takeover and acceptance of a stored roster can happen in the same step.
+        rounds.extend(round(
+            "the roster",
+            rosters.get("failover"),
+            tree.get("expelled"),
+        ));
+        let aggregation = tree.get("aggregation");
+        rounds.extend(round(
+            "the key",
+            aggregation.get("failover"),
+            tree.get("expelled"),
+        ));
+        let work = aggregation.get("work").variant();
+        let fold = tree.get("fold").variant();
+        match (dkg.failure(), work, fold, tree.get("phase").variant()) {
+            (Some(failure), ..) => stopped(
+                1,
+                "dkg",
+                format!("DKG stopped: {}", words::dkg_failure(failure)),
+            ),
+            // Work on one's own contribution, its fold and the committee key can overlap.
+            (_, "Submitted", ..) => at(
+                4,
+                "dkg",
+                "DKG 8 · waiting for the chain to confirm the committee key",
+            ),
+            (_, "Aggregating", ..) => at(
+                4,
+                "dkg",
+                "DKG 8 · adding up the committee key and proving it",
+            ),
+            (_, "Building", ..) => at(
+                4,
+                "dkg",
+                "DKG 8 · checking public key shares and folding the roster's proofs",
+            ),
+            (_, _, "Folding", _) => at(4, "dkg", "DKG 7 · folding its own proofs into one"),
+            (_, _, "Signing", _) => at(4, "dkg", "DKG 7 · signing its folded proof"),
+            (.., "MakingKey") => at(1, "dkg", "DKG 1 · making its encryption key"),
+            (.., "SigningKey") => at(1, "dkg", "DKG 1 · signing its encryption key proof"),
+            (.., "CollectingKeys") => at(1, "dkg", "DKG 1 · collecting the others' keys"),
+            (.., "MakingShares") => at(2, "dkg", "DKG 2 · making its shares"),
+            (.., "SigningShares") => at(2, "dkg", "DKG 2 · signing its shares"),
+            (.., "Dealt") => at(3, "dkg", "DKG 3 · shares sent, waiting for a usable roster"),
+            (.., "MakingDecryptionKey") => at(4, "dkg", "DKG 5 · adding up its key share"),
+            (.., "SigningDecryptionKey") => at(4, "dkg", "DKG 5 · signing its key share proofs"),
+            (.., "DecryptionKeySent") => at(
+                4,
+                "dkg",
+                "DKG 6 · waiting for checks of the other key shares",
+            ),
+            (.., "KeyshareSent") => at(
+                4,
+                "dkg",
+                "DKG 6 · sent its share of the public key; waiting for the committee key",
+            ),
+            (.., "Observing") => at(
+                4,
+                "dkg",
+                "outside the roster · checking proofs and waiting for the committee key",
+            ),
+            _ => at(1, "dkg", "key generation"),
         }
     } else {
-        let printed = format!("{state:?}");
-        match field_variant(&printed, "selection") {
-            Some("Unseeded") => at(0, "selection", "waiting for the seed", false),
-            Some("Seeded") => at(0, "selection", "ranking with the seed", false),
-            Some("Reading") => at(0, "selection", "reading its eligibility", false),
-            Some("Ticketed") => at(0, "selection", "ticket in", false),
-            _ => at(0, "selection", "selection", false),
+        let tree = match snapshot {
+            Some(tree) => tree,
+            None => &Tree::of(state),
+        };
+        match tree.get("selection").variant() {
+            "Unseeded" => at(0, "selection", "waiting for the seed"),
+            "Seeded" => at(0, "selection", "has the seed, and no ticket"),
+            "Reading" => at(0, "selection", "asking who is eligible"),
+            "Ticketed" => at(0, "selection", "ticket submitted"),
+            _ => at(0, "selection", "selection"),
         }
     };
-    Some(match state.stage {
-        e3_protocol::node::Stage::Complete => at(6, "end", "complete", false),
-        e3_protocol::node::Stage::Failed => Progress {
+    let progress = match state.stage {
+        Stage::Complete => at(6, "end", "complete"),
+        Stage::Failed => Progress {
             failed: true,
             label: "the E3 failed".into(),
             ..progress
         },
         _ => progress,
+    };
+    Place { progress, rounds }
+}
+
+/// The step of an E3's protocol that a row belongs to, in the book's order. A row belongs to the
+/// step of what it delivered: a member's shares to step 2, the chain's log of the key to step 8.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum Part {
+    #[serde(rename = "selection")]
+    Selection,
+    #[serde(rename = "dkg-1")]
+    EncryptionKey,
+    #[serde(rename = "dkg-2")]
+    Shares,
+    #[serde(rename = "dkg-3")]
+    Ready,
+    #[serde(rename = "dkg-4")]
+    Roster,
+    #[serde(rename = "dkg-5")]
+    DecryptionKey,
+    #[serde(rename = "dkg-6")]
+    Keyshare,
+    #[serde(rename = "dkg-7")]
+    NodeFold,
+    #[serde(rename = "dkg-8")]
+    CommitteeKey,
+    #[serde(rename = "decryption")]
+    Decryption,
+    #[serde(rename = "accusation")]
+    Accusation,
+    #[serde(rename = "end")]
+    End,
+}
+
+fn kind_part(kind: Kind) -> Part {
+    match kind {
+        Kind::EncryptionKey => Part::EncryptionKey,
+        Kind::Shares => Part::Shares,
+        Kind::Ready => Part::Ready,
+        Kind::Roster => Part::Roster,
+        Kind::DecryptionKey => Part::DecryptionKey,
+        Kind::Keyshare => Part::Keyshare,
+        Kind::NodeFold => Part::NodeFold,
+        Kind::DecryptionShares => Part::Decryption,
+        Kind::Accusation | Kind::Vote => Part::Accusation,
+    }
+}
+
+/// The step a chain fact belongs to. The registry's facts belong to none.
+pub fn fact_part(fact: &ChainFact) -> Option<Part> {
+    Some(match fact {
+        ChainFact::E3Requested { .. }
+        | ChainFact::SeedReady { .. }
+        | ChainFact::CommitteeFinalized { .. } => Part::Selection,
+        ChainFact::KeyPublished { .. } => Part::CommitteeKey,
+        ChainFact::CiphertextReady { .. } => Part::Decryption,
+        ChainFact::StageChanged { .. }
+        | ChainFact::FailureSettled { .. }
+        | ChainFact::DependenciesReleased { .. }
+        | ChainFact::Failed { .. } => Part::End,
+        ChainFact::MemberExpelled { .. } => Part::Accusation,
+        ChainFact::VoteValidity { .. }
+        | ChainFact::RandomnessProvider { .. }
+        | ChainFact::SlashingManager { .. }
+        | ChainFact::OperatorActive { .. }
+        | ChainFact::TicketBalance { .. }
+        | ChainFact::BondOwner { .. }
+        | ChainFact::EligibilityReset
+        | ChainFact::OperatorEnabled { .. } => return None,
     })
 }
 
-/// "a", "a and b", "a, b and c".
-pub fn list(items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+/// The step an operator's call belongs to.
+pub fn transaction_part(transaction: &Transaction) -> Part {
+    match transaction {
+        Transaction::SubmitTicket { .. } | Transaction::FinalizeCommittee => Part::Selection,
+        Transaction::PublishCommittee(_) => Part::CommitteeKey,
+        Transaction::PublishPlaintext(_) => Part::Decryption,
+        Transaction::MarkFailed | Transaction::SettleFailure => Part::End,
+        Transaction::ProposeSlash { .. } => Part::Accusation,
     }
 }
 
-/// Phrases of a sentence, where those that differ only in whom they name read as one: "started
-/// checking the keys of op 1 and op 3".
-#[derive(Default)]
-struct Phrases(Vec<Phrase>);
-
-enum Phrase {
-    Fixed(String),
-    /// `one` and `many` hold `{}` where the names go.
-    Named {
-        one: String,
-        many: String,
-        names: Vec<String>,
-    },
+fn purpose_part(purpose: &Purpose) -> Part {
+    match purpose {
+        Purpose::Dkg(DkgSignature::EncryptionKeyProof) => Part::EncryptionKey,
+        Purpose::Dkg(DkgSignature::DealerProofs) => Part::Shares,
+        Purpose::Dkg(DkgSignature::DecryptionKeyProofs) => Part::DecryptionKey,
+        Purpose::Dkg(DkgSignature::FoldAttestation) => Part::NodeFold,
+        Purpose::Decryption(_) => Part::Decryption,
+        Purpose::Accusation(_) => Part::Accusation,
+    }
 }
 
-impl Phrases {
-    fn fixed(&mut self, text: impl Into<String>) {
-        let text = text.into();
-        let seen = self
-            .0
-            .iter()
-            .any(|phrase| matches!(phrase, Phrase::Fixed(seen) if *seen == text));
-        if !seen {
-            self.0.push(Phrase::Fixed(text));
-        }
-    }
-
-    fn named(&mut self, one: impl Into<String>, many: impl Into<String>, name: String) {
-        let one = one.into();
-        for phrase in &mut self.0 {
-            if let Phrase::Named {
-                one: seen, names, ..
-            } = phrase
-            {
-                if *seen == one {
-                    if !names.contains(&name) {
-                        names.push(name);
-                    }
-                    return;
-                }
+/// The aggregator checks the shares of the public key, and folds the roster's folds, as its part
+/// of step 8.
+fn work_part(work: &Work) -> Part {
+    match work {
+        Work::Dkg(work) => match work {
+            DkgWork::MakeEncryptionKey | DkgWork::CheckEncryptionKey { .. } => Part::EncryptionKey,
+            DkgWork::MakeShares { .. } | DkgWork::CheckShares { .. } => Part::Shares,
+            DkgWork::MakeDecryptionKey { .. } | DkgWork::CheckDecryptionKey { .. } => {
+                Part::DecryptionKey
             }
-        }
-        self.0.push(Phrase::Named {
-            one,
-            many: many.into(),
-            names: vec![name],
-        });
-    }
-
-    fn texts(&self) -> Vec<String> {
-        self.0
-            .iter()
-            .map(|phrase| match phrase {
-                Phrase::Fixed(text) => text.clone(),
-                Phrase::Named { one, names, .. } if names.len() == 1 => {
-                    one.replace("{}", &names[0])
-                }
-                Phrase::Named { many, names, .. } => many.replace("{}", &list(names)),
-            })
-            .collect()
-    }
-}
-
-fn kind_words(kind: Kind) -> &'static str {
-    match kind {
-        Kind::EncryptionKey => "encryption key",
-        Kind::Shares => "shares",
-        Kind::Ready => "Ready report",
-        Kind::Roster => "roster",
-        Kind::DecryptionKey => "decryption key proofs",
-        Kind::Keyshare => "keyshare",
-        Kind::NodeFold => "proof fold",
-        Kind::DecryptionShares => "decryption share",
-        Kind::Accusation => "accusation",
-        Kind::Vote => "vote",
-    }
-}
-
-/// What a chain fact says, as the object of "read" or "logged".
-pub fn fact_phrase(fact: &ChainFact, names: &Names) -> String {
-    let named = |addresses: &[Address]| {
-        let names: Vec<String> = addresses.iter().map(|a| names.name(a)).collect();
-        list(&names)
-    };
-    match fact {
-        ChainFact::E3Requested { e3, .. } => format!("the request for E3 {}", e3_number(e3)),
-        ChainFact::SeedReady { .. } => "the committee seed".into(),
-        ChainFact::CommitteeFinalized { members, .. } => {
-            format!("the committee: {}", named(members))
-        }
-        ChainFact::KeyPublished { roster, .. } => {
-            format!("the committee key, with roster {}", named(roster))
-        }
-        ChainFact::CiphertextReady { .. } => "where the ciphertext is".into(),
-        ChainFact::StageChanged { stage, .. } => match stage {
-            e3_protocol::node::Stage::Complete => "the E3's completion".into(),
-            stage => format!("the E3's move to {stage:?}"),
+            DkgWork::FoldProofs { .. } => Part::NodeFold,
+            DkgWork::CheckKeyshare { .. }
+            | DkgWork::FoldRoster { .. }
+            | DkgWork::AggregateKey { .. } => Part::CommitteeKey,
         },
-        ChainFact::FailureSettled { .. } => "the failure's settlement".into(),
-        ChainFact::DependenciesReleased { .. } => "governance's release of the E3".into(),
-        ChainFact::Failed { reason, .. } => format!("the E3's failure ({reason:?})"),
-        ChainFact::MemberExpelled { member, .. } => format!("{}'s expulsion", names.name(member)),
-        ChainFact::VoteValidity { secs } => format!("how long votes last ({secs} s)"),
-        ChainFact::RandomnessProvider { .. } => "a randomness provider".into(),
-        ChainFact::SlashingManager { .. } => "the slashing manager".into(),
-        ChainFact::OperatorActive { operator, active } => format!(
-            "that {} is {}",
-            names.name(operator),
-            if *active { "active" } else { "inactive" }
-        ),
-        ChainFact::TicketBalance { operator, balance } => {
-            format!("{}'s balance of {balance} tickets", names.name(operator))
-        }
-        ChainFact::BondOwner { operator, .. } => format!("{}'s bond owner", names.name(operator)),
-        ChainFact::EligibilityReset => "that every operator must refresh".into(),
-        ChainFact::OperatorEnabled { operator, enabled } => format!(
-            "that {} is {}",
-            names.name(operator),
-            if *enabled { "listed" } else { "unlisted" }
-        ),
+        Work::Decryption(_) => Part::Decryption,
+        Work::Accusation(_) => Part::Accusation,
     }
 }
 
-/// What a job did, after "finished".
-fn job_phrase(result: &WorkResult, names: &Names) -> String {
-    let checked = |who: &Address, what: &str, found: &Verdict| {
-        format!("checking {}'s {what}: {}", names.name(who), verdict(found))
-    };
+fn result_part(result: &WorkResult) -> Part {
     match result {
-        WorkResult::Dkg(result) => match result {
-            DkgWorkResult::EncryptionKeyMade(_) => "making its encryption key".into(),
-            DkgWorkResult::EncryptionKeyChecked { sender, verdict } => {
-                checked(sender, "key", verdict)
+        WorkResult::Dkg(result) => {
+            match result {
+                DkgWorkResult::EncryptionKeyMade(_)
+                | DkgWorkResult::EncryptionKeyChecked { .. } => Part::EncryptionKey,
+                DkgWorkResult::SharesMade(_) | DkgWorkResult::SharesChecked { .. } => Part::Shares,
+                DkgWorkResult::DecryptionKeyMade(_)
+                | DkgWorkResult::DecryptionKeyChecked { .. } => Part::DecryptionKey,
+                DkgWorkResult::ProofsFolded(_) => Part::NodeFold,
+                DkgWorkResult::KeyshareChecked { .. }
+                | DkgWorkResult::RosterFolded { .. }
+                | DkgWorkResult::KeyAggregated(_) => Part::CommitteeKey,
             }
-            DkgWorkResult::SharesMade(_) => "dealing its shares".into(),
-            DkgWorkResult::SharesChecked { dealer, verdict } => checked(dealer, "shares", verdict),
-            DkgWorkResult::DecryptionKeyMade(_) => "summing its decryption key".into(),
-            DkgWorkResult::DecryptionKeyChecked { member, verdict } => {
-                checked(member, "decryption key", verdict)
-            }
-            DkgWorkResult::ProofsFolded(_) => "folding its proofs".into(),
-            DkgWorkResult::KeyshareChecked { member, verdict } => {
-                checked(member, "keyshare", verdict)
-            }
-            DkgWorkResult::RosterFolded { slot, .. } => format!("folding roster slot {slot}"),
-            DkgWorkResult::KeyAggregated(_) => "aggregating the committee key".into(),
-        },
-        WorkResult::Decryption(result) => match result {
-            DecryptionWorkResult::SharesMade(_) => "making its decryption share".into(),
-            DecryptionWorkResult::SharesChecked { member, verdict } => {
-                checked(member, "decryption share", verdict)
-            }
-            DecryptionWorkResult::PlaintextMade(_) => "combining the plaintext".into(),
-        },
-        WorkResult::Accusation(AccusationWorkResult::Verified {
-            proof_type, fails, ..
-        }) => format!(
-            "verifying the accused {proof_type:?} proof: it {}",
-            if *fails { "fails" } else { "holds" }
-        ),
-    }
-}
-
-/// What the node took in, after its name: "heard op 3 announce its Ready report".
-pub fn input_phrase(input: &Input, names: &Names) -> String {
-    match input {
-        Input::Chain(event) => format!("read {}", fact_phrase(&event.fact, names)),
-        Input::Announced(message) => match message.body.kind() {
-            Kind::Shares => format!(
-                "heard {} announce shares for it",
-                names.name(&message.sender)
-            ),
-            kind => format!(
-                "heard {} announce its {}",
-                names.name(&message.sender),
-                kind_words(kind)
-            ),
-        },
-        Input::Peer(message) => format!(
-            "has {}'s {}, blobs and all",
-            names.name(&message.sender),
-            kind_words(message.body.kind())
-        ),
-        Input::FetchFailed(failed) => format!(
-            "could not fetch the blobs of {}'s {}",
-            names.name(&failed.sender),
-            kind_words(failed.kind)
-        ),
-        Input::Job(done) => format!("finished {}", job_phrase(&done.result, names)),
-        Input::Signed(_) => "got its signatures from the operator key".into(),
-        Input::Fetched(_) => "got the ciphertext's bytes".into(),
-        Input::Tick => "woke up at a deadline it had set".into(),
-        Input::Eligibility(_) => "learned which operators are eligible".into(),
-        Input::Drain(true) => "was told to take no new E3".into(),
-        Input::Drain(false) => "was told to take new E3s again".into(),
-    }
-}
-
-fn effect_phrases(effects: &[Effect], names: &Names) -> Vec<String> {
-    let mut phrases = Phrases::default();
-    for effect in effects {
-        match effect {
-            Effect::Run(job) => match &job.work {
-                Work::Dkg(work) => match work {
-                    DkgWork::MakeEncryptionKey => {
-                        phrases.fixed("started making its encryption key")
-                    }
-                    DkgWork::CheckEncryptionKey { sender, .. } => phrases.named(
-                        "started checking {}'s key",
-                        "started checking the keys of {}",
-                        names.name(sender),
-                    ),
-                    DkgWork::MakeShares { .. } => phrases.fixed("started dealing its shares"),
-                    DkgWork::CheckShares { dealer, .. } => phrases.named(
-                        "started checking {}'s shares",
-                        "started checking the shares of {}",
-                        names.name(dealer),
-                    ),
-                    DkgWork::MakeDecryptionKey { .. } => {
-                        phrases.fixed("started summing its decryption key")
-                    }
-                    DkgWork::CheckDecryptionKey { member, .. } => phrases.named(
-                        "started checking {}'s decryption key",
-                        "started checking the decryption keys of {}",
-                        names.name(member),
-                    ),
-                    DkgWork::FoldProofs { .. } => phrases.fixed("started folding its proofs"),
-                    DkgWork::CheckKeyshare { member, .. } => phrases.named(
-                        "started checking {}'s keyshare",
-                        "started checking the keyshares of {}",
-                        names.name(member),
-                    ),
-                    DkgWork::FoldRoster { slot, .. } => phrases.named(
-                        "started folding roster slot {}",
-                        "started folding roster slots {}",
-                        slot.to_string(),
-                    ),
-                    DkgWork::AggregateKey { .. } => {
-                        phrases.fixed("started aggregating the committee key")
-                    }
-                },
-                Work::Decryption(work) => match work {
-                    DecryptionWork::MakeShares { .. } => {
-                        phrases.fixed("started making its decryption share")
-                    }
-                    DecryptionWork::CheckShares { member, .. } => phrases.named(
-                        "started checking {}'s decryption share",
-                        "started checking the decryption shares of {}",
-                        names.name(member),
-                    ),
-                    DecryptionWork::AggregatePlaintext { .. } => {
-                        phrases.fixed("started combining the plaintext")
-                    }
-                },
-                Work::Accusation(AccusationWork::Verify { proof_type, .. }) => phrases.fixed(
-                    format!("started verifying the accused {proof_type:?} proof"),
-                ),
-            },
-            Effect::Sign(signing) => phrases.fixed(match signing.hashes.len() {
-                1 => "asked the operator key for a signature".to_owned(),
-                n => format!("asked the operator key for {n} signatures"),
-            }),
-            Effect::Gossip(message) => match &message.body {
-                Body::Dkg(DkgMessage::Shares(shares)) => phrases.named(
-                    "sent shares to {}",
-                    "sent shares to {}",
-                    names.name(&shares.recipient),
-                ),
-                Body::Dkg(DkgMessage::Ready(_)) => {
-                    phrases.fixed("reported the dealers it verified (Ready)")
-                }
-                Body::Dkg(DkgMessage::Roster(_)) => phrases.fixed("proposed the roster"),
-                Body::Accusation(AccusationMessage::Accuse {
-                    accused,
-                    proof_type,
-                    ..
-                }) => phrases.fixed(format!(
-                    "accused {} of a failing {proof_type:?} proof",
-                    names.name(accused)
-                )),
-                Body::Accusation(AccusationMessage::Vote(_)) => {
-                    phrases.fixed("voted on an accusation")
-                }
-                body => phrases.fixed(format!("announced its {}", kind_words(body.kind()))),
-            },
-            Effect::Submit(submission) => phrases.fixed(match &submission.transaction {
-                Transaction::SubmitTicket { .. } => "submitted its ticket".to_owned(),
-                Transaction::FinalizeCommittee => "called finalizeCommittee".into(),
-                Transaction::PublishCommittee(_) => "sent the committee key to the chain".into(),
-                Transaction::PublishPlaintext(_) => "sent the plaintext to the chain".into(),
-                Transaction::MarkFailed => "called markE3Failed".into(),
-                Transaction::SettleFailure => "called processE3Failure".into(),
-                Transaction::ProposeSlash { accused, .. } => {
-                    format!("proposed slashing {}", names.name(accused))
-                }
-            }),
-            Effect::Fetch(_) => phrases.fixed("asked the availability layer for the ciphertext"),
-            Effect::FetchBlobs(fetch) => {
-                let kind = kind_words(fetch.message.body.kind());
-                phrases.named(
-                    format!("asked for the blobs of {{}}'s {kind}"),
-                    format!("asked for the {kind} blobs of {{}}"),
-                    names.name(&fetch.message.sender),
-                )
-            }
-            Effect::ReadEligibility(_) => phrases.fixed("asked the registry who is eligible"),
-            Effect::Note(note) => phrases.fixed(match &note.event {
-                Noted::Ready {
-                    reporter,
-                    reports,
-                    committee,
-                    ..
-                } => format!(
-                    "noted {}'s Ready report ({reports} of {committee} members have reported)",
-                    names.name(reporter)
-                ),
-                Noted::RosterAccepted { proposer, dealers } => {
-                    let dealers: Vec<String> = dealers.iter().map(|d| names.name(d)).collect();
-                    format!(
-                        "accepted {}'s roster: {}",
-                        names.name(proposer),
-                        list(&dealers)
-                    )
-                }
-                Noted::ProofFailed { member, proof_type } => format!(
-                    "found {}'s {proof_type:?} proof failing",
-                    names.name(member)
-                ),
-                Noted::DkgFailed { failure, .. } => {
-                    format!("noted that its DKG failed ({failure:?})")
-                }
-            }),
         }
+        WorkResult::Decryption(_) => Part::Decryption,
+        WorkResult::Accusation(_) => Part::Accusation,
     }
-    phrases.texts()
 }
 
-/// One operator's step in a few sentences: what it took in, and what that made it do.
-pub fn step_story(
-    lane: u64,
-    input: &Input,
-    admission: Option<&str>,
-    deadlines: &[Effect],
-    effects: &[Effect],
-    names: &Names,
-) -> String {
-    let mut story = format!("op {lane} {}.", input_phrase(input, names));
-    let held = admission == Some("Hold");
-    if held {
-        story.push_str(" It holds the message until the chain fact that lets it judge it.");
-    }
-    let passed = effect_phrases(deadlines, names);
-    if !passed.is_empty() {
-        story.push_str(&format!(
-            " A deadline had passed, so first it {}.",
-            list(&passed)
-        ));
-    }
-    let asked = effect_phrases(effects, names);
-    if !asked.is_empty() {
-        let lead = if passed.is_empty() { "It" } else { "Then it" };
-        story.push_str(&format!(" {lead} {}.", list(&asked)));
-    } else if passed.is_empty() && !held {
-        story.push_str(match input {
-            Input::Tick => " Nothing was due any more.",
-            _ => " Nothing follows from it yet.",
-        });
-    }
-    story
+/// The step an input belongs to. A timer and the operator's own setting belong to none.
+pub fn input_part(input: &Input) -> Option<Part> {
+    Some(match input {
+        Input::Chain(event) => return fact_part(&event.fact),
+        Input::Announced(message) | Input::Peer(message) => kind_part(message.body.kind()),
+        Input::FetchFailed(failed) => kind_part(failed.kind),
+        Input::Job(done) => result_part(&done.result),
+        Input::Signed(signed) => purpose_part(&signed.purpose),
+        Input::Fetched(_) => Part::Decryption,
+        Input::Eligibility(_) => Part::Selection,
+        Input::Tick | Input::Drain(_) => return None,
+    })
+}
+
+fn effect_part(effect: &Effect) -> Option<Part> {
+    Some(match effect {
+        Effect::Run(job) => work_part(&job.work),
+        Effect::Sign(signing) => purpose_part(&signing.purpose),
+        Effect::Gossip(message) => kind_part(message.body.kind()),
+        Effect::Submit(submission) => transaction_part(&submission.transaction),
+        Effect::Fetch(_) => Part::Decryption,
+        Effect::FetchBlobs(fetch) => kind_part(fetch.message.body.kind()),
+        Effect::ReadEligibility(_) => Part::Selection,
+        Effect::Note(note) => match note.event {
+            Noted::Ready { .. } => Part::Ready,
+            Noted::RosterAccepted { .. } => Part::Roster,
+            Noted::ProofFailed { .. } => Part::Accusation,
+            Noted::DkgFailed {
+                failure: DkgFailure::TooFewKeys,
+                ..
+            } => Part::EncryptionKey,
+            Noted::DkgFailed { .. } => return None,
+        },
+    })
+}
+
+/// The step a node's step belongs to: that of what it took in, or, for a timer, of the first
+/// thing it made the node do.
+pub fn step_part(input: &Input, effects: &[Effect]) -> Option<Part> {
+    input_part(input).or_else(|| effects.iter().find_map(effect_part))
 }

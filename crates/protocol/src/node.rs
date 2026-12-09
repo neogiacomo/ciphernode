@@ -813,6 +813,11 @@ impl Node {
         self.e3s.keys()
     }
 
+    /// How many peer messages are waiting for a chain fact.
+    pub fn held_messages(&self) -> usize {
+        self.held.messages.len()
+    }
+
     /// The E3s whose DKG or decryption work still needs their blobs.
     pub fn working(&self) -> impl Iterator<Item = &E3Id> {
         let working = self.e3s.iter().filter(|(_, state)| state.has_work());
@@ -828,6 +833,13 @@ impl Node {
         self.registries
             .get(&chain_id)
             .map_or((false, false), |registry| registry.standing(self.me))
+    }
+
+    /// Each chain's ID and the number of distinct operators its registry logs have named.
+    pub fn registry_sizes(&self) -> impl Iterator<Item = (u64, usize)> + '_ {
+        self.registries
+            .iter()
+            .map(|(chain, registry)| (*chain, registry.operators().count()))
     }
 
     /// Whether the node takes no new E3.
