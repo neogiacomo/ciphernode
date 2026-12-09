@@ -419,13 +419,15 @@ Two stores without a common transaction mean that correctness depends on that or
 respected everywhere, and nothing enforces it. Deleting by folder has a small price too: the same
 bytes in two E3s are stored twice.
 
-The larger cost is to the protocol, and the decision log records it as a known limit (D32). Because
-a member deletes a completed E3 at once, it cannot vote on an accusation that reaches it afterwards.
-The log considered keeping every completed E3 for one vote window, 30 minutes by default, and
-decided against it, because every member's key share would then stay on disk for that long.
+The larger cost is to the protocol, and the decision log records it as a known limit (D32). When
+slashing is configured, an open accusation window keeps a completed E3 available for voting.
+Evidence still on its way can also keep the E3 for up to one vote window. Otherwise the member lets
+the E3 go at completion and cannot vote on an accusation that arrives later. The log considered
+keeping every completed E3 for one vote window, 30 minutes by default, and decided against it,
+because every member's secret key share would then stay on disk for that long.
 
-And deletion can fail. When it does, the node logs a warning and carries on, and the sealed key
-share stays on disk until a later start removes it.
+Deletion can fail. When it does, the node logs a warning and carries on. It tries again at startup;
+the sealed key share stays on disk if that attempt fails too.
 
 ## The shell
 
@@ -537,7 +539,7 @@ Previous: [1. The problem](01-the-problem.md) · [Contents](README.md) · Next:
 [3. The protocol](03-the-protocol.md)
 
 [`Machine`]: ../../crates/protocol/src/machine.rs#L18
-[`Node::step`]: ../../crates/protocol/src/node.rs#L1310
+[`Node::step`]: ../../crates/protocol/src/node.rs#L1322
 [`Input`]: ../../crates/protocol/src/node.rs#L512
 [`Effect`]: ../../crates/protocol/src/node.rs#L646
 [`Engine::step`]: ../../crates/ciphernode/engine/src/lib.rs#L180

@@ -629,94 +629,94 @@ const snippets = {
     "anchor": 646,
     "text": "#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]\npub enum Effect {\n    Run(Job),\n    Sign(Signing),\n    Gossip(PeerMessage),\n    Submit(Submission),\n    Fetch(Fetch),\n    /// The message comes back as `Input::Peer` once its blobs are there, and as\n    /// `Input::FetchFailed` if they did not come.\n    FetchBlobs(BlobFetch),\n    ReadEligibility(EligibilityRead),\n    Note(Note),\n}"
   },
-  "crates/protocol/src/node.rs#L867": {
-    "start": 867,
-    "anchor": 867,
+  "crates/protocol/src/node.rs#L879": {
+    "start": 879,
+    "anchor": 879,
     "text": "fn apply_chain(&mut self, now: UnixSecs, event: ChainEvent) -> Vec<Effect> {\n    // The chain adapter delivers each chain's confirmed log in order; a position at or before\n    // the last applied one is a re-read of the same history.\n    if self\n        .applied\n        .get(&event.at.chain_id)\n        .is_some_and(|last| event.at <= *last)\n    {\n        return Vec::new();\n    }\n    self.applied.insert(event.at.chain_id, event.at);\n    let (chain_id, time) = (event.at.chain_id, event.time);\n    let registry = self.registries.entry(chain_id).or_default();\n    match event.fact {\n        ChainFact::E3Requested {\n            e3,\n            params,\n            interfold,\n            attestation,\n            request,\n            committee_deadline,\n            seed,\n        } => {\n            if !self.e3s.contains_key(&e3) && !self.ended.contains(&e3) {\n                let slot = request_slot(registry, self.me, &request);\n                // The request snapshots the Interfold's slashing manager and the registry's\n                // vote validity of now.\n                let slashing = self.slashing.get(&chain_id).map(|manager| Slashing {\n                    manager: *manager,\n                    validity: self\n                        .vote_validity\n                        .get(&chain_id)\n                        .copied()\n                        .unwrap_or_default(),\n                });\n                let state = E3::new(\n                    e3,\n                    self.me,\n                    params,\n                    interfold,\n                    attestation,\n                    request,\n                    committee_deadline,\n                    slot,\n                    slashing,\n                );\n                self.e3s.insert(e3, state);\n            }\n            match seed {\n                Some(seed) => self.select(\n                    now,\n                    e3,\n                    CommitteeSeed {\n                        seed,\n                        deadline: committee_deadline,\n                    },\n                ),\n                None => Vec::new(),\n            }\n        }\n        ChainFact::SeedReady { e3, seed } => self.select(now, e3, seed),\n        ChainFact::OperatorActive { operator, active } => {\n            registry.set_active(time, operator, active);\n            self.select_again_if_me(now, operator)\n        }\n        ChainFact::TicketBalance { operator, balance } => {\n            registry.set_balance(time, operator, balance);\n            Vec::new()\n        }\n        ChainFact::BondOwner { operator, owner } => {\n            registry.set_owner(time, operator, owner);\n            Vec::new()\n        }\n        ChainFact::EligibilityReset => {\n            registry.reset_activity(time);\n            Vec::new()\n        }\n        ChainFact::OperatorEnabled { operator, enabled } => {\n            registry.set_enabled(operator, enabled);\n            self.select_again_if_me(now, operator)\n        }\n        ChainFact::CommitteeFinalized {\n            e3,\n            mut members,\n            dkg,\n        } => {\n            members.sort();\n            members.dedup();\n            if members.binary_search(&self.me).is_err() {\n                self.end(e3);\n                return Vec::new();\n            }\n            let Some(state) = self.e3s.get_mut(&e3) else {\n                return Vec::new();\n            };\n            let mut effects = state.finalize(now, members, dkg);\n            effects.extend(self.release_held(now, e3));\n            effects\n        }\n        ChainFact::KeyPublished {\n            e3,\n            committee,\n            roster,\n            commitment,\n            compute_deadline,\n            anchors,\n        } => {\n            if let Some(state) = self.e3s.get_mut(&e3) {\n                state.key_published(committee, roster, commitment, compute_deadline, anchors);\n            }\n            self.release_held(now, e3)\n        }\n        ChainFact::CiphertextReady {\n            e3,\n            ciphertext,\n            deadline,\n        } => match self.e3s.get_mut(&e3) {\n            Some(state) => state.ciphertext_ready(now, ciphertext, deadline),\n            None => Vec::new(),\n        },\n        ChainFact::StageChanged { e3, stage } => {\n            match (stage, self.e3s.get_mut(&e3)) {\n                (Stage::Complete, Some(state)) => {\n                    if !state.complete(now) {\n                        self.end(e3);\n                    }\n                }\n                (Stage::Complete, None) => {}\n                (stage, Some(state)) => state.advance(stage),\n                (_, None) => {}\n            }\n            Vec::new()\n        }\n        ChainFact::Failed { e3, reason } => {\n            let vote_validity = self\n                .vote_validity\n                .get(&event.at.chain_id)\n                .copied()\n                .unwrap_or_default();\n            let accusable = match reason.ends_without_slashing() {\n                true => 0,\n                false => SLASHABLE_FAILURE_GRACE + vote_validity,\n            };\n            if let Some(state) = self.e3s.get_mut(&e3) {\n                state.failed(event.time, event.time + accusable);\n            }\n            Vec::new()\n        }\n        ChainFact::FailureSettled { e3 } => {\n            if let Some(state) = self.e3s.get_mut(&e3) {\n                state.settled();\n            }\n            Vec::new()\n        }\n        ChainFact::DependenciesReleased { e3 } => {\n            if let Some(state) = self.e3s.get_mut(&e3) {\n                state.released();\n            }\n            Vec::new()\n        }\n        ChainFact::MemberExpelled { e3, member } => match self.e3s.get_mut(&e3) {\n            Some(state) => state.expel(now, member),\n            None => Vec::new(),\n        },\n        ChainFact::VoteValidity { secs } => {\n            self.vote_validity.insert(event.at.chain_id, secs);\n            Vec::new()\n        }\n        ChainFact::RandomnessProvider { provider } => {\n            let providers = self.providers.entry(event.at.chain_id).or_default();\n            providers.insert(provider);\n            Vec::new()\n        }\n        ChainFact::SlashingManager { manager } => {\n            let managers = self.managers.entry(event.at.chain_id).or_default();\n            managers.insert(manager);\n            self.slashing.insert(event.at.chain_id, manager);\n            Vec::new()\n        }\n    }\n}"
   },
-  "crates/protocol/src/node.rs#L1105": {
-    "start": 1101,
-    "anchor": 1105,
+  "crates/protocol/src/node.rs#L1117": {
+    "start": 1113,
+    "anchor": 1117,
     "text": "/// Rank the request's candidates from the registry at T−1 and submit this node's ticket if it\n/// is one of them, before the committee deadline. Only the operators in `confirmed` keep the\n/// owner shortlist; without that answer the node ranks every eligible operator, and the\n/// contract rejects the others. A node takes at most as many E3s at once as it has tickets.\nfn rank(\n    &mut self,\n    now: UnixSecs,\n    e3: E3Id,\n    seed: CommitteeSeed,\n    confirmed: Option<&BTreeSet<Address>>,\n) -> Vec<Effect> {\n    if self.draining {\n        return Vec::new();\n    }\n    let CommitteeSeed {\n        seed,\n        deadline: committee_deadline,\n    } = seed;\n    let active_jobs = self\n        .e3s\n        .values()\n        .filter(|state| state.has_ticket() && state.running())\n        .count() as u64;\n    let Some(state) = self.e3s.get(&e3) else {\n        return Vec::new();\n    };\n    if state.has_ticket() || now >= committee_deadline || state.stage != Stage::Requested {\n        return Vec::new();\n    }\n    let request = state.request;\n    let registry = self.registries.entry(e3.chain_id).or_default();\n    let mut eligible = submitters(registry, &request);\n    if let Some(confirmed) = confirmed {\n        eligible.retain(|operator| confirmed.contains(&operator.operator));\n    }\n    let owner_cap = request.owner_cap && confirmed.is_some();\n    let committee = state.params.committee_size.values();\n    let owners = candidate_owners(committee.n, committee.threshold);\n    let ranked = candidates(e3, seed, &eligible, owner_cap, owners);\n    let tickets = eligible\n        .iter()\n        .find(|operator| operator.operator == self.me)\n        .map_or(0, |operator| operator.tickets);\n    let Some((rank, mine)) = ranked\n        .iter()\n        .enumerate()\n        .find(|(_, candidate)| candidate.operator == self.me)\n    else {\n        return Vec::new();\n    };\n    if active_jobs >= tickets {\n        return Vec::new();\n    }\n    let ticket = mine.ticket;\n    match self.e3s.get_mut(&e3) {\n        Some(state) => state.submit_ticket(ticket, rank, committee_deadline),\n        None => Vec::new(),\n    }\n}"
   },
-  "crates/protocol/src/node.rs#L1177": {
-    "start": 1172,
-    "anchor": 1177,
+  "crates/protocol/src/node.rs#L1189": {
+    "start": 1184,
+    "anchor": 1189,
     "text": "/// The one admission rule for what the network announces. It only reads, so the node can call\n/// it before the journal, and what it drops costs no durable record. A message waits in the\n/// bounded hold until the chain fact that lets the node judge it: the committee's finalization\n/// for the DKG, the key's publication for decryption. Blobs are fetched only once the E3 admits\n/// the message, so a sender outside the committee costs no download.\npub fn classify(&self, now: UnixSecs, message: &PeerMessage) -> Classified {\n    if self.ended.contains(&message.e3)\n        || !message.is_for(self.me)\n        || message.blobs().len() > MAX_MESSAGE_BLOBS\n    {\n        return Classified::Drop;\n    }\n    match self.e3s.get(&message.e3) {\n        Some(state) if state.routes(&message.body) => state.classify(now, message),\n        _ if self.held.holds(message) => Classified::Drop,\n        _ if self.held.has_room(message) => Classified::Hold,\n        _ => Classified::Full,\n    }\n}"
   },
-  "crates/protocol/src/node.rs#L1284": {
-    "start": 1282,
-    "anchor": 1284,
+  "crates/protocol/src/node.rs#L1296": {
+    "start": 1294,
+    "anchor": 1296,
     "text": "/// How long an eligibility read may take, and the time it leaves before the ticket deadline for\n/// the ticket's transaction: about a block, plus clock skew.\nconst ELIGIBILITY_READ: UnixSecs = 20;"
   },
-  "crates/protocol/src/node.rs#L1285": {
-    "start": 1285,
-    "anchor": 1285,
+  "crates/protocol/src/node.rs#L1297": {
+    "start": 1297,
+    "anchor": 1297,
     "text": "const TICKET_RESERVE: UnixSecs = 20;"
   },
-  "crates/protocol/src/node.rs#L1310": {
-    "start": 1310,
-    "anchor": 1310,
+  "crates/protocol/src/node.rs#L1322": {
+    "start": 1322,
+    "anchor": 1322,
     "text": "fn step(&mut self, now: UnixSecs, input: Input) -> Vec<Effect> {\n    // The operator's setting holds from its own step on, so the deadlines it passes take no E3\n    // for a node that starts to drain.\n    if let Input::Drain(draining) = input {\n        self.draining = draining;\n    }\n    // Counted now: the input may complete the E3, which must see these checks.\n    let deadlines = self.pass_deadlines(now);\n    self.count_checks(&deadlines);\n    let mut effects = deadlines;\n    let applied = match input {\n        Input::Chain(event) => self.apply_chain(now, event),\n        Input::Announced(message) => self.apply_announced(now, message),\n        Input::Peer(message) => self.apply_peer(now, message),\n        Input::FetchFailed(failed) => {\n            if let Some(state) = self.e3s.get_mut(&failed.e3) {\n                state.fetch_failed(&failed);\n            }\n            Vec::new()\n        }\n        Input::Job(done) => self.apply_job(now, done),\n        Input::Signed(signed) => self.apply_signed(now, signed),\n        Input::Fetched(fetched) => match self.e3s.get_mut(&fetched.e3) {\n            Some(state) => state.fetched(now, fetched.blob),\n            None => Vec::new(),\n        },\n        Input::Tick => Vec::new(),\n        Input::Eligibility(answer) => match self.e3s.get_mut(&answer.e3).and_then(E3::answered)\n        {\n            Some(seed) => self.rank(now, answer.e3, seed, answer.eligible.as_ref()),\n            None => Vec::new(),\n        },\n        Input::Drain(draining) => match draining {\n            true => Vec::new(),\n            false => self.rank_open(now),\n        },\n    };\n    self.count_checks(&applied);\n    effects.extend(applied);\n    effects\n}"
   },
-  "crates/protocol/src/node.rs#L1373": {
-    "start": 1373,
-    "anchor": 1373,
+  "crates/protocol/src/node.rs#L1385": {
+    "start": 1385,
+    "anchor": 1385,
     "text": "const HOLD_FOR: UnixSecs = 10 * 60;"
   },
-  "crates/protocol/src/node.rs#L1374": {
-    "start": 1374,
-    "anchor": 1374,
+  "crates/protocol/src/node.rs#L1386": {
+    "start": 1386,
+    "anchor": 1386,
     "text": "const HOLD_PER_SENDER_MESSAGES: usize = 64;"
   },
-  "crates/protocol/src/node.rs#L1375": {
-    "start": 1375,
-    "anchor": 1375,
+  "crates/protocol/src/node.rs#L1387": {
+    "start": 1387,
+    "anchor": 1387,
     "text": "const HOLD_PER_SENDER_BYTES: u64 = 128 * 1024 * 1024;"
   },
-  "crates/protocol/src/node.rs#L1376": {
-    "start": 1376,
-    "anchor": 1376,
+  "crates/protocol/src/node.rs#L1388": {
+    "start": 1388,
+    "anchor": 1388,
     "text": "const HOLD_PER_E3_MESSAGES: usize = 512;"
   },
-  "crates/protocol/src/node.rs#L1377": {
-    "start": 1377,
-    "anchor": 1377,
+  "crates/protocol/src/node.rs#L1389": {
+    "start": 1389,
+    "anchor": 1389,
     "text": "const HOLD_PER_E3_BYTES: u64 = 128 * 1024 * 1024;"
   },
-  "crates/protocol/src/node.rs#L1378": {
-    "start": 1378,
-    "anchor": 1378,
+  "crates/protocol/src/node.rs#L1390": {
+    "start": 1390,
+    "anchor": 1390,
     "text": "const HOLD_TOTAL_MESSAGES: usize = 1_024;"
   },
-  "crates/protocol/src/node.rs#L1379": {
-    "start": 1379,
-    "anchor": 1379,
+  "crates/protocol/src/node.rs#L1391": {
+    "start": 1391,
+    "anchor": 1391,
     "text": "const HOLD_TOTAL_BYTES: u64 = 256 * 1024 * 1024;"
   },
-  "crates/protocol/src/node.rs#L1718": {
-    "start": 1717,
-    "anchor": 1718,
+  "crates/protocol/src/node.rs#L1730": {
+    "start": 1729,
+    "anchor": 1730,
     "text": "#[test]\nfn a_node_takes_at_most_as_many_e3s_at_once_as_it_has_tickets() {\n    let mut node = node();\n    registered(&mut node, &[1, 2, ME], 1);\n    node.step(1, requested(1, e3(1)));\n    node.step(1, requested(2, e3(2)));\n    assert_eq!(\n        submissions(&node.step(5, seed_ready(5, e3(1), 42, 100))).len(),\n        1\n    );\n    assert!(submissions(&node.step(5, seed_ready(6, e3(2), 42, 100))).is_empty());\n}"
   },
-  "crates/protocol/src/node.rs#L2131": {
-    "start": 2130,
-    "anchor": 2131,
+  "crates/protocol/src/node.rs#L2143": {
+    "start": 2142,
+    "anchor": 2143,
     "text": "#[test]\nfn keys_announced_before_the_committee_is_known_are_fetched_once_it_is() {\n    let mut node = node();\n    node.step(0, announced(key_from(e3(1), 1)));\n    node.step(0, requested(10, e3(1)));\n    node.step(0, announced(key_from(e3(1), 2)));\n    let effects = node.step(0, finalized(11, e3(1), members([1, 2])));\n    assert_eq!(fetched_from(&effects), vec![address(1), address(2)]);\n}"
   },
-  "crates/protocol/src/node.rs#L2219": {
-    "start": 2217,
-    "anchor": 2219,
+  "crates/protocol/src/node.rs#L2231": {
+    "start": 2229,
+    "anchor": 2231,
     "text": "/// One member cannot fill the hold: its share ends at its own messages.\n#[test]\nfn a_sender_over_its_share_of_the_hold_is_refused() {\n    let mut node = node();\n    for number in 1..=(HOLD_PER_SENDER_MESSAGES as u64 + 1) {\n        node.step(0, announced(key_from(e3(number), 1)));\n    }\n    assert!(matches!(\n        node.classify(0, &peer_message(key_from(e3(999), 1))),\n        Classified::Full\n    ));\n    assert!(matches!(\n        node.classify(0, &peer_message(key_from(e3(999), 2))),\n        Classified::Hold\n    ));\n}"
   },
-  "crates/protocol/src/node.rs#L2274": {
-    "start": 2272,
-    "anchor": 2274,
+  "crates/protocol/src/node.rs#L2286": {
+    "start": 2284,
+    "anchor": 2286,
     "text": "/// A failed fetch reopens exactly that attempt: the next copy tries again.\n#[test]\nfn a_failed_fetch_lets_the_next_copy_try_again() {\n    let mut node = node();\n    node.step(0, requested(10, e3(1)));\n    node.step(0, finalized(11, e3(1), members([1])));\n    let key = peer_message(key_from(e3(1), 1));\n    let effects = node.step(0, Input::Announced(key.clone()));\n    let [Effect::FetchBlobs(fetch)] = &effects[..] else {\n        panic!(\"one fetch: {effects:?}\");\n    };\n    assert_eq!(fetch.attempt, 0);\n    let failed = |attempt| {\n        Input::FetchFailed(FetchFailed {\n            e3: e3(1),\n            sender: key.sender,\n            kind: key.body.kind(),\n            id: key.id(),\n            attempt,\n        })\n    };\n    node.step(0, failed(7));\n    assert_eq!(node.classify(0, &key), Classified::Drop, \"another attempt\");\n    node.step(0, failed(0));\n    assert_eq!(node.classify(0, &key), Classified::Fetch);\n    let effects = node.step(0, Input::Announced(key.clone()));\n    assert!(matches!(\n        &effects[..],\n        [Effect::FetchBlobs(BlobFetch { attempt: 1, .. })]\n    ));\n}"
   },
-  "crates/protocol/src/node.rs#L2482": {
-    "start": 2481,
-    "anchor": 2482,
+  "crates/protocol/src/node.rs#L2494": {
+    "start": 2493,
+    "anchor": 2494,
     "text": "#[test]\nfn a_stalled_stage_is_marked_failed_once_in_this_node_s_turn() {\n    let mut node = node();\n    node.step(0, requested(10, e3(1)));\n    node.step(0, finalized(11, e3(1), members([1, 2])));\n    let due = TIMING.deadline + 1 + 30 * place(&[1, 2, ME]);\n    assert!(submissions(&node.step(due - 1, Input::Tick)).is_empty());\n    let effects = node.step(due, Input::Tick);\n    assert_eq!(submissions(&effects), vec![Transaction::MarkFailed]);\n    assert!(submissions(&node.step(due + 3_600, Input::Tick)).is_empty());\n}"
   },
   "crates/protocol/src/resend.rs#L23": {

@@ -310,4 +310,4 @@ Previous: [6. The network](06-the-network.md) · [Contents](README.md) · Next:
   ../../crates/ciphernode/node/src/runtime/tests.rs#L258
 [`a_machine_too_small_for_one_prover_is_refused`]: ../../crates/ciphernode/node/src/memory.rs#L167
 [`a_node_takes_at_most_as_many_e3s_at_once_as_it_has_tickets`]:
-  ../../crates/protocol/src/node.rs#L1718
+  ../../crates/protocol/src/node.rs#L1730

@@ -274,7 +274,8 @@ function effectList(effects, deadline) {
   const list = el("ul", "effects");
   for (const effect of effects) {
     const item = el("li", `effect ${effect.kind}`);
-    const what = el("span", "what", `${deadline ? "⏱ " : ""}${effect.words}`);
+    const scope = store.chain.length > 1 ? `E3 ${effect.e3}: ` : "";
+    const what = el("span", "what", `${deadline ? "⏱ " : ""}${scope}${effect.words}`);
     what.append(" ", codeTag(labelCode(effect)));
     what.title = `Entry ${effect.key}: ${effect.detail}`;
     const outcomes = fates(effect.items);
@@ -387,29 +388,48 @@ function stepPanel(event) {
 
 /// Inspect only the selected journal entry. Redrawing its panel shares the read; selecting
 /// another row or replaying a run cannot put an older answer in the new card.
-function stateBlock(event) {
+function stateBlock(event, e3 = view.inspection?.id === event.id ? view.inspection.e3 : event.e3) {
   const card = el("section", "state-card");
-  card.append(el("h3", null, `op ${event.lane} after this step`), p("Reading its journal…", "muted"));
-  const url = `api/inspect?event=${event.id}&run=${store.run}`;
+  card.append(el("h3", null, `op ${event.lane} after this step`));
+  if (event.other_e3s?.length) {
+    const label = el("label", null, "State for ");
+    const select = el("select");
+    for (const id of [event.e3, ...event.other_e3s.map((other) => other.e3)]) {
+      select.append(new Option(`E3 ${id}`, id));
+    }
+    select.value = String(e3);
+    select.addEventListener("change", () => {
+      const next = stateBlock(event, Number(select.value));
+      card.replaceWith(next);
+      next.querySelector("select").focus();
+    });
+    label.append(select);
+    card.append(label);
+  }
+  const loading = p("Reading its journal…", "muted");
+  card.append(loading);
+  const scope = e3 === null ? "" : `&e3=${e3}`;
+  const url = `api/inspect?event=${event.id}&run=${store.run}${scope}`;
   const read = async (raw) => {
     const reply = await world(`${url}&raw=${raw ? 1 : 0}`);
     const data = await reply.json();
     if (!reply.ok) throw new Error(data.error || "The journal could not be read.");
     return data;
   };
-  if (!view.inspection || view.inspection.id !== event.id) {
-    view.inspection = { id: event.id, result: read(false), raw: false, full: null };
+  if (view.inspection?.id !== event.id || view.inspection.e3 !== e3) {
+    view.inspection = { id: event.id, e3, result: read(false), raw: false, full: null };
   }
   const reading = view.inspection;
   reading.result.then((data) => {
     if (view.inspection !== reading || !card.isConnected) return;
-    card.replaceChildren(el("h3", null, `op ${event.lane} after this step`));
+    loading.remove();
     const current = data.facts.filter((f) => f.name === "This node" || f.name === "It wakes up");
     const holdings = data.facts.filter((f) => !current.includes(f));
-    const stepNumber = event.part?.match(/^dkg-(\d)$/)?.[1];
+    const part = e3 === event.e3 ? event.part : stepFor(event, e3)?.handovers?.[0]?.part;
+    const stepNumber = part?.match(/^dkg-(\d)$/)?.[1];
     const relevant = holdings.filter((f) => stepNumber
       ? f.group === "dkg" && f.name.startsWith(`${stepNumber} · `)
-      : f.group === event.part || (f.group === "accusations" && event.part === "accusation"));
+      : f.group === part || (f.group === "accusations" && part === "accusation"));
     const held = (relevant.length ? relevant : holdings).slice(0, 2);
     const rest = holdings.filter((f) => !held.includes(f));
     const changed = data.facts.filter((f) => f.was !== null);
@@ -465,9 +485,10 @@ function stateBlock(event) {
     const retry = el("button", "btn", "Read the state again");
     retry.addEventListener("click", () => {
       view.inspection = null;
-      card.replaceWith(stateBlock(event));
+      card.replaceWith(stateBlock(event, e3));
     });
-    card.replaceChildren(p(error.message), retry);
+    loading.remove();
+    card.append(p(error.message), retry);
   });
   return card;
 }

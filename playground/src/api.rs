@@ -51,7 +51,7 @@ pub fn answer(world: &mut World, method: &str, path: &str, query: &str, body: &[
         ("GET", "/api/inspect") => {
             let inspection = param("event")
                 .filter(|_| param("run") == Some(world.run_id()))
-                .and_then(|event| world.inspect_step(event, param("raw") != Some(0)));
+                .and_then(|event| world.inspect_step(event, param("e3"), param("raw") != Some(0)));
             match inspection {
                 Some(inspection) => Answer::json(200, &inspection),
                 _ => Answer::error(404, "no such step in this run"),

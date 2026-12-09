@@ -184,10 +184,13 @@ counts for anything, and neither is punished.
 
 It can stall when it is the aggregator. The others wait out its budget and move on.
 
-It can go wrong after the roster is fixed, and this one works. The key cannot be put together
-without the keyshare and the fold of every roster member, so a single one of them that sends a bad
-keyshare or a bad decryption key fails the DKG for everyone (D27). The E3 then ends at its deadline,
-and the cheat can be accused if what it signed fails.
+After the roster is fixed, one bad share of the public key blocks aggregation: the aggregator needs
+every roster member's valid `Keyshare` and fold (D27). Without a published key, the E3 can be marked
+failed after its deadline. A roster member that finds a bad decryption key records it as invalid.
+Once it has checked every other roster member's C4 proofs, it counts the valid decryption keys,
+including its own. If more than T are valid, it sends its share of the public key; with T or fewer,
+its DKG stops. A signed proof that fails can also lead to an accusation. The accusation does not
+itself end the E3.
 
 And T + 1 roster members acting together can decrypt whatever they like, which is the assumption
 that the first section named.

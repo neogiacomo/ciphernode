@@ -23,10 +23,10 @@ use alloy_primitives::Address;
 use e3_protocol::{
     accusation::{AccusationMessage, AccusationWork, AccusationWorkResult, Verdict},
     decryption::{DecryptionWork, DecryptionWorkResult},
-    dkg::{DkgMessage, DkgSignature, DkgWork, DkgWorkResult},
+    dkg::{DkgFailure, DkgMessage, DkgSignature, DkgWork, DkgWorkResult},
     node::{
         Body, ChainFact, Effect, Input, Kind, Node, Noted, PeerMessage, Purpose, Stage,
-        Transaction, Work, WorkResult,
+        Transaction, Work, WorkResult, E3,
     },
     E3Id,
 };
@@ -322,7 +322,7 @@ fn input_label(input: &Input, names: &Names) -> Label {
             kind: "tick",
             name: "Tick".into(),
             from: None,
-            detail: "the time the machine asked to be woken at".into(),
+            detail: "the node's timer fired".into(),
             words: String::new(),
             link: STEP,
         },
@@ -753,10 +753,43 @@ pub struct Handover {
     pub words: String,
 }
 
+/// One E3's progress and handovers in a journal entry, even if its deadline passed on an
+/// input for another E3.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Change {
+    pub before: Option<String>,
+    pub after: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub handovers: Vec<Handover>,
+}
+
+impl Change {
+    pub fn between(was: &Node, node: &Node, id: &E3Id, me: &Address, names: &Names) -> Self {
+        let before = place(was, id);
+        let after = place(node, id);
+        let handovers = match (&before, &after) {
+            (Some(before), Some(after)) => handovers(me, before, after, names),
+            _ => Vec::new(),
+        };
+        Self {
+            before: before.map(|p| p.progress.label),
+            after: after.map(|p| p.progress.label),
+            handovers,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct OtherE3 {
+    pub e3: u64,
+    #[serde(flatten)]
+    pub change: Change,
+}
+
 /// What a step changed in whom the node takes for an aggregator, as things the node did, each
 /// with the step of the protocol it belongs to: "took over as the aggregator for the key: op 4's
 /// time ran out by its clock".
-pub fn handovers(me: &Address, before: &Place, after: &Place, names: &Names) -> Vec<Handover> {
+fn handovers(me: &Address, before: &Place, after: &Place, names: &Names) -> Vec<Handover> {
     let moved = after.rounds.iter().filter_map(|now| {
         let was = before.rounds.iter().find(|was| was.phase == now.phase)?;
         let from = was.aggregator;
@@ -802,8 +835,12 @@ pub fn progress(node: &Node, e3: &E3Id) -> Option<Progress> {
 }
 
 /// Where operator `node` is with `e3`, or `None` once it holds no state for it.
-pub fn place(node: &Node, e3: &E3Id) -> Option<Place> {
-    let state = node.e3(e3)?;
+fn place(node: &Node, e3: &E3Id) -> Option<Place> {
+    Some(place_at(node.e3(e3)?, None))
+}
+
+/// Reuse the inspector's E3 tree when present. A lane card needs only the current phase.
+fn place_at(state: &E3, snapshot: Option<&Tree>) -> Place {
     let mut rounds = Vec::new();
     let at = |step, part, label: &str| Progress {
         step,
@@ -818,7 +855,10 @@ pub fn place(node: &Node, e3: &E3Id) -> Option<Place> {
         failed: true,
     };
     let progress = if let Some(decryption) = &state.decryption {
-        let tree = Tree::of(decryption);
+        let tree = match snapshot {
+            Some(tree) => tree.get("decryption"),
+            None => &Tree::of(decryption),
+        };
         if tree.get("aggregation").variant() != "Submitted" {
             rounds.extend(round(
                 "the plaintext",
@@ -859,15 +899,17 @@ pub fn place(node: &Node, e3: &E3Id) -> Option<Place> {
             (None, _, _) => at(5, "decryption", "decryption · share sent"),
         }
     } else if let Some(dkg) = &state.dkg {
-        let tree = Tree::of(dkg);
+        let tree = match snapshot {
+            Some(tree) => tree.get("dkg"),
+            None => &Tree::of(dkg),
+        };
         let rosters = tree.get("rosters");
-        if rosters.get("accepted").is_unit() {
-            rounds.extend(round(
-                "the roster",
-                rosters.get("failover"),
-                tree.get("expelled"),
-            ));
-        }
+        // The takeover and acceptance of a stored roster can happen in the same step.
+        rounds.extend(round(
+            "the roster",
+            rosters.get("failover"),
+            tree.get("expelled"),
+        ));
         let aggregation = tree.get("aggregation");
         rounds.extend(round(
             "the key",
@@ -926,7 +968,11 @@ pub fn place(node: &Node, e3: &E3Id) -> Option<Place> {
             _ => at(1, "dkg", "key generation"),
         }
     } else {
-        match Tree::of(state).get("selection").variant() {
+        let tree = match snapshot {
+            Some(tree) => tree,
+            None => &Tree::of(state),
+        };
+        match tree.get("selection").variant() {
             "Unseeded" => at(0, "selection", "waiting for the seed"),
             "Seeded" => at(0, "selection", "has the seed, and no ticket"),
             "Reading" => at(0, "selection", "asking who is eligible"),
@@ -943,7 +989,7 @@ pub fn place(node: &Node, e3: &E3Id) -> Option<Place> {
         },
         _ => progress,
     };
-    Some(Place { progress, rounds })
+    Place { progress, rounds }
 }
 
 /// The step of an E3's protocol that a row belongs to, in the book's order. A row belongs to the
@@ -1103,6 +1149,10 @@ fn effect_part(effect: &Effect) -> Option<Part> {
             Noted::Ready { .. } => Part::Ready,
             Noted::RosterAccepted { .. } => Part::Roster,
             Noted::ProofFailed { .. } => Part::Accusation,
+            Noted::DkgFailed {
+                failure: DkgFailure::TooFewKeys,
+                ..
+            } => Part::EncryptionKey,
             Noted::DkgFailed { .. } => return None,
         },
     })

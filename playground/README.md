@@ -65,8 +65,10 @@ stopping at each phase on the row where it happens. A first visit offers the tou
   is greyed out, and says why on hover.
 - **The inspector.** **Step** shows what came in and why the node acted. Its state card is for
   that instant, rebuilt from that operator's journal: what it was doing, what it held, the work
-  still in its outbox, its next wake-up, and which facts changed. **Show raw state** opens the
-  full tree. Open **What survives a restart** for the journal entry, snapshot and outbox write.
+  still in its outbox, its next wake-up, and which facts changed. If that delivery also passed
+  another E3's deadline, **State for** lets you inspect either E3 at the same journal entry.
+  **Show raw state** opens the selected E3's full tree. Open **What survives a restart** for
+  the journal entry, snapshot and outbox write.
   **E3** shows the committee, its terms, and the time spent in selection, key generation, encrypted
   computation and decryption. **In flight** lists what is still on the way.
 

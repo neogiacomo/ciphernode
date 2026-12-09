@@ -84,9 +84,12 @@ pub struct StepView {
     /// Two readers of the same confirmed log have the same position, even after a restart.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log: Option<LogPosition>,
-    /// Changes of aggregator observed by this node's clock, in this step.
+    /// Progress and changes of aggregator for the E3 on the row.
+    #[serde(flatten)]
+    pub change: view::Change,
+    /// Other E3s whose state changed in the same journal entry.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub handovers: Vec<view::Handover>,
+    pub other_e3s: Vec<view::OtherE3>,
     /// The outbox entry this input answers, which ends in the same commit.
     pub answers: Option<String>,
     /// What admission decided, for an announcement.
@@ -101,9 +104,6 @@ pub struct StepView {
     /// Journal entries after the latest snapshot.
     pub since_snapshot: usize,
     pub outbox: Vec<OutboxEntry>,
-    /// Where the node was with the E3 before the step, as its card says it, and where it is after.
-    pub before: Option<String>,
-    pub after: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -283,7 +283,7 @@ pub struct Inspection {
     pub operator: u64,
     pub seq: u64,
     pub e3: Option<u64>,
-    /// What the node holds after the step, as short facts in plain words: for the step's E3, or
+    /// What the node holds after the step, as short facts in plain words: for the selected E3, or
     /// for the node itself when the step has none. A fact the step changed says what it was.
     pub facts: Vec<Fact>,
     /// Facts present just before the step that no longer belong to the state after it.
@@ -321,23 +321,39 @@ impl World {
 
     /// The node's state for the E3 of an event, rebuilt from its journal up to that step.
     pub fn inspect(&self, event: u64) -> Option<Inspection> {
-        self.inspect_step(event, true)
+        self.inspect_step(event, None, true)
     }
 
     /// The card uses only the facts. Formatting a big committee's raw state can wait until asked.
-    pub(crate) fn inspect_step(&self, event: u64, raw: bool) -> Option<Inspection> {
+    pub(crate) fn inspect_step(
+        &self,
+        event: u64,
+        selected: Option<u64>,
+        raw: bool,
+    ) -> Option<Inspection> {
         let (to, index) = *self.steps.get(&event)?;
+        let row = &self.events[event as usize - 1];
+        let Body::Step(step) = &row.body else {
+            return None;
+        };
+        let e3 = match selected {
+            None => row.e3,
+            Some(id) if Some(id) == row.e3 || step.other_e3s.iter().any(|other| other.e3 == id) => {
+                Some(id)
+            }
+            Some(_) => return None,
+        };
         let operator = &self.operators[to];
         let mut node = Node::new(operator.address);
         for (now, input) in &operator.journal[..index] {
             node.step(*now, input.clone());
         }
-        let e3 = self.events[event as usize - 1].e3;
         let id = e3.map(e3_protocol::testing::e3);
-        let before = view::facts(&node, id.as_ref(), &self.names);
+        let facts = |node: &Node| view::facts(node, id.as_ref(), operator.address, &self.names);
+        let before = facts(&node);
         let (now, input) = &operator.journal[index];
         node.step(*now, input.clone());
-        let after = view::facts(&node, id.as_ref(), &self.names);
+        let after = facts(&node);
         let state = if raw {
             let printed = match id {
                 Some(id) => match node.e3(&id) {
@@ -579,7 +595,7 @@ impl World {
             What::CaughtUp { to } => FlightView {
                 from: Some(0),
                 name: "Caught up".into(),
-                detail: "the reader has read every confirmed log".into(),
+                detail: "the reader has reached the confirmed head it can see".into(),
                 words: "its catch-up with the chain".into(),
                 actions: vec!["delay"],
                 ..flight(lane_of(to), "caught_up")
@@ -749,8 +765,8 @@ impl World {
                 Told {
                     did: format!("caught up with the chain and {again}"),
                     story: format!(
-                        "{who}'s chain reader caught up: it has read every log it missed. So \
-                         the node {again}{ended}."
+                        "{who}'s chain reader caught up to the confirmed head it can see. \
+                         The node {again}{ended}."
                     ),
                 }
             }

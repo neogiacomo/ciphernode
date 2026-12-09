@@ -93,4 +93,4 @@ It does not restate the circuits' statements, the contracts or the CLI. Those li
 and the book links to them where they matter. And it is not the authority: where the book and the
 code disagree, the code is right, and a test probably says so.
 
-[`Node::step`]: ../../crates/protocol/src/node.rs#L1310
+[`Node::step`]: ../../crates/protocol/src/node.rs#L1322

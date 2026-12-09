@@ -23,7 +23,7 @@ pub use report::{Body, Event, TxView};
 use crate::{
     contracts::{Contracts, RELEASE_DELAY},
     settings::{Network, Setup, Span, Terms, Timing},
-    view::{self, e3_number, After, Label, Names, Part, Turn},
+    view::{self, e3_number, After, Change, Label, Names, OtherE3, Part, Turn},
 };
 use alloy_primitives::{Address, B256, U256};
 use e3_engine::{EffectKey, Engine, MemoryStore, Pending, Store};
@@ -80,7 +80,7 @@ enum What {
     },
     /// The node's timer, at the machine's next deadline.
     Tick { to: usize },
-    /// The chain reader has read every confirmed log once since the node started.
+    /// The chain reader has reached the confirmed head it can see after this start.
     CaughtUp { to: usize },
     /// A call the contracts execute when it lands.
     Tx { from: Party, call: Box<Call> },
@@ -1170,12 +1170,12 @@ impl World {
         let seq = operator.journal.len() as u64;
         let node = operator.node().expect("up");
         let held: Vec<E3Id> = node.held().copied().collect();
-        // A timer can end an E3 for the node, with no effect to name it.
-        let let_go = was.held().find(|e3| !held.contains(e3)).copied();
-        operator.held_e3s.extend(held);
+        // A timer can end or advance an E3 without emitting an effect to name it.
         let e3 = e3
             .or_else(|| pending.first().map(|p| p.effect.e3()))
-            .or(let_go);
+            .or_else(|| was.held().find(|id| node.e3(id).is_none()).copied())
+            .or_else(|| was.held().find(|id| was.e3(id) != node.e3(id)).copied());
+        operator.held_e3s.extend(held);
         self.steps.insert(id, (to, seq as usize - 1));
         let mut views: Vec<EffectView> = pending
             .into_iter()
@@ -1187,32 +1187,20 @@ impl World {
         let operator = &self.operators[to];
         let lane = operator.number;
         let node = operator.node().expect("up");
-        // Where the node is with the step's E3, before and after, and what the step changed in
-        // whom it takes for an aggregator. A timer names no E3: it can move any that the node held.
-        let watched: Vec<E3Id> = match e3 {
-            Some(e3) => vec![e3],
-            None => was.held().copied().collect(),
-        };
-        let mut e3 = e3;
-        let mut handovers = Vec::new();
-        let mut places = (None, None);
-        for id in watched {
-            let (before, after) = (view::place(&was, &id), view::place(node, &id));
-            if let (Some(before), Some(after)) = (&before, &after) {
-                let moved = view::handovers(&operator.address, before, after, &self.names);
-                if !moved.is_empty() {
-                    e3 = e3.or(Some(id));
-                }
-                handovers.extend(moved);
-            }
-            if e3 == Some(id) {
-                places = (before, after);
-            }
-        }
-        let at = |place: Option<view::Place>| place.map(|place| place.progress.label);
-        let (before, after) = (at(places.0), at(places.1));
+        // Every input can pass another E3's deadline. Compare the input's E3 even if it is
+        // new here, and project other held E3s only if this journal entry changed their state.
+        let compare = |id: &E3Id| Change::between(&was, node, id, &operator.address, &self.names);
+        let change = e3.as_ref().map(compare).unwrap_or_default();
+        let other_e3s: Vec<_> = was
+            .held()
+            .filter(|id| Some(**id) != e3 && was.e3(id) != node.e3(id))
+            .map(|id| OtherE3 {
+                e3: e3_number(id),
+                change: compare(id),
+            })
+            .collect();
         // A step with no effects can still move the node on, or end its part in the E3.
-        let ending = match (&before, &after) {
+        let ending = match (&change.before, &change.after) {
             (Some(_), None) if outside => After::NotSelected,
             (Some(_), None) => After::LetGo,
             (before, Some(after)) if before.as_ref() != Some(after) => After::Moved(after.clone()),
@@ -1224,18 +1212,20 @@ impl World {
         // to that step of the protocol.
         let ends = matches!(ending, After::LetGo | After::NotSelected);
         let part = part
-            .or(handovers.first().map(|handover| handover.part))
+            .or(change.handovers.first().map(|handover| handover.part))
             .or(ends.then_some(Part::End));
         let (_, input) = operator.journal.last().expect("journaled above");
         let turn = Turn {
             lane,
+            e3: e3.as_ref().map(e3_number),
             input,
             admission: admission.as_deref(),
             deadlines: &asked[..split],
             effects: &asked[split..],
             held: held.count(),
             again: &again,
-            handovers: &handovers,
+            handovers: &change.handovers,
+            other_e3s: &other_e3s,
             after: ending,
         };
         let told = view::told(&turn, &self.names);
@@ -1247,7 +1237,8 @@ impl World {
                 Input::Chain(event) => Some(event.at),
                 _ => None,
             },
-            handovers,
+            change,
+            other_e3s,
             answers: answers.map(|answer| key_name(answer.key)),
             admission,
             deadlines: views,
@@ -1256,8 +1247,6 @@ impl World {
             snapshot: stored.snapshot.as_ref().is_some_and(|(at, _)| *at == seq),
             since_snapshot: stored.journal.len(),
             outbox: self.outbox(operator),
-            before,
-            after,
         };
         self.push(Event {
             id,

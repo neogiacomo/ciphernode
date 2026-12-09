@@ -8,7 +8,7 @@
 //! it has, the roster, its timers. Each fact is read from the node's state and says nothing the
 //! state does not hold: who is in a set and who is not, never why.
 
-use super::{list, progress, proof_words, Names, Tree};
+use super::{list, place_at, proof_words, Names, Tree};
 use alloy_primitives::Address;
 use e3_protocol::{
     decryption::DecryptionFailure,
@@ -85,9 +85,7 @@ pub fn changed(mut before: Vec<Fact>, mut after: Vec<Fact>) -> (Vec<Fact>, Vec<F
 }
 
 /// What `node` holds for `e3`, or of itself when no E3 is named.
-pub fn facts(node: &Node, e3: Option<&E3Id>, names: &Names) -> Vec<Fact> {
-    let tree = Tree::of(node);
-    let me = tree.get("me").address().unwrap_or_default();
+pub fn facts(node: &Node, e3: Option<&E3Id>, me: Address, names: &Names) -> Vec<Fact> {
     let mut out = Facts {
         names,
         me,
@@ -96,10 +94,11 @@ pub fn facts(node: &Node, e3: Option<&E3Id>, names: &Names) -> Vec<Fact> {
     match e3 {
         Some(id) => match node.e3(id) {
             Some(state) => {
-                let label = progress(node, id).map(|progress| progress.label);
+                let tree = Tree::of(state);
+                let label = place_at(state, Some(&tree)).progress.label;
                 let size = state.params.committee_size.values();
                 let state = E3State {
-                    tree: Tree::of(state),
+                    tree,
                     stage: state.stage,
                     dkg_failure: state.dkg.as_ref().and_then(|dkg| dkg.failure()),
                     decryption_failure: state.decryption.as_ref().and_then(|d| d.failure()),
@@ -114,14 +113,14 @@ pub fn facts(node: &Node, e3: Option<&E3Id>, names: &Names) -> Vec<Fact> {
                 format!("holds nothing for E3 {}", super::e3_number(id)),
             ),
         },
-        None => of_node(node, &tree, &mut out),
+        None => of_node(node, &mut out),
     }
     let wakes = match node.next_deadline() {
         Some(at) => format!("at {at} s, unless an input comes first"),
         None => "at no set time: it waits for an input".into(),
     };
     out.add("node", "It wakes up", wakes);
-    let held = tree.get("held").get("messages").items().len();
+    let held = node.held_messages();
     if held > 0 {
         let messages = match held {
             1 => "1 message waits".to_owned(),
@@ -137,7 +136,7 @@ pub fn facts(node: &Node, e3: Option<&E3Id>, names: &Names) -> Vec<Fact> {
 }
 
 /// The node itself, for a step that is about no E3.
-fn of_node(node: &Node, tree: &Tree, out: &mut Facts) {
+fn of_node(node: &Node, out: &mut Facts) {
     let held: Vec<String> = node
         .held()
         .map(|e3| format!("E3 {}", super::e3_number(e3)))
@@ -155,11 +154,7 @@ fn of_node(node: &Node, tree: &Tree, out: &mut Facts) {
     };
     out.add("where", "This node", work);
     out.add("node", "E3s it holds", holds);
-    for (chain, registry) in tree.get("registries").entries() {
-        let Some(chain) = chain.number() else {
-            continue;
-        };
-        let operators = registry.get("operators").entries().len();
+    for (chain, operators) in node.registry_sizes() {
         let (active, listed) = node.standing(chain);
         let standing = match (active, listed) {
             (true, true) => "this operator is active and listed",
@@ -176,15 +171,13 @@ fn of_node(node: &Node, tree: &Tree, out: &mut Facts) {
             "Its copy of the registry",
             format!("{listed}; {standing}"),
         );
-    }
-    for (_, position) in tree.get("applied").entries() {
-        let block = position.get("block").number().unwrap_or_default();
-        let index = position.get("log_index").number().unwrap_or_default();
-        out.add(
-            "node",
-            "The chain's log, read up to",
-            format!("block {block}, log {index}"),
-        );
+        if let Some(position) = node.applied(chain) {
+            out.add(
+                "node",
+                "The chain's log, read up to",
+                format!("block {}, log {}", position.block, position.log_index),
+            );
+        }
     }
 }
 
@@ -195,7 +188,7 @@ struct E3State {
     decryption_failure: Option<DecryptionFailure>,
     /// T: one share more decrypts.
     threshold: usize,
-    label: Option<String>,
+    label: String,
 }
 
 impl E3State {
@@ -209,9 +202,7 @@ impl E3State {
             Stage::Failed => "failed",
         };
         out.add("where", "The E3 on chain, as it read it", stage);
-        if let Some(label) = &self.label {
-            out.add("where", "This node", label.clone());
-        }
+        out.add("where", "This node", &self.label);
         let deadline = self
             .tree
             .get("deadlines")
@@ -334,43 +325,38 @@ impl E3State {
 
         // Step 3: the latest Ready report of each member.
         let ready = dkg.get("ready").entries();
-        let reports = match ready.len() {
-            0 => "none yet".to_owned(),
-            count if members.len() > 6 => {
-                format!("from {count} of the {} members", members.len())
+        let reports = ready
+            .iter()
+            .filter_map(|(reporter, dealers)| {
+                let members = dealer_members(dealers);
+                Some((out.name(&reporter.address()?), out.plain(&members)))
+            })
+            .collect::<Vec<_>>();
+        if members.len() > 6 && !reports.is_empty() {
+            out.add(
+                "dkg",
+                "3 · Ready reports",
+                format!("from {} of the {} members", reports.len(), members.len()),
+            );
+            for (reporter, dealers) in reports {
+                out.add(
+                    "dkg",
+                    format!("3 · Ready report from {reporter}"),
+                    format!("verified {dealers}"),
+                );
             }
-            _ => {
-                let reports: Vec<String> = ready
-                    .iter()
-                    .filter_map(|(reporter, dealers)| {
-                        let dealers: Vec<Address> = dealers
-                            .items()
-                            .iter()
-                            .filter_map(|dealer| dealer.get("member").address())
-                            .collect();
-                        let reporter = reporter.address()?;
-                        Some(format!(
-                            "{} verified {}",
-                            out.name(&reporter),
-                            out.plain(&dealers)
-                        ))
-                    })
-                    .collect();
-                reports.join("; ")
-            }
-        };
-        out.add("dkg", "3 · Ready reports", reports);
+        } else {
+            let reports = reports
+                .into_iter()
+                .map(|(who, dealers)| format!("{who} verified {dealers}"))
+                .collect();
+            out.add("dkg", "3 · Ready reports", sentence(reports, "none yet"));
+        }
 
         // Step 4: the roster this node accepted, or who proposed one so far.
         let rosters = dkg.get("rosters");
         let accepted = rosters.get("accepted");
-        let dealers = |roster: &Tree| -> Vec<Address> {
-            let dealers = roster.items().iter();
-            dealers
-                .filter_map(|dealer| dealer.get("member").address())
-                .collect()
-        };
-        let roster = dealers(accepted.get("dealers"));
+        let roster = dealer_members(accepted.get("dealers"));
         let proposers = rosters.get("proposed").addresses();
         let told = match (accepted.get("proposer").address(), proposers.is_empty()) {
             (Some(proposer), _) => format!(
@@ -383,7 +369,7 @@ impl E3State {
         };
         out.add("dkg", "4 · The roster", told);
         if accepted.is_unit() {
-            if let Some(round) = round(out, rosters.get("failover")) {
+            if let Some(round) = round(out, rosters.get("failover"), true) {
                 out.add("dkg", "Who proposes the roster", round);
             }
         }
@@ -406,7 +392,16 @@ impl E3State {
         let proved = proofs.get("received").addresses();
         let checked = verdicts(proofs.get("checked"));
         if !proved.is_empty() || !accepted.is_unit() {
-            let told = settled(out, &proved, &checked, "valid");
+            // Acceptance dispatches checks of the stored roster members' proofs. Earlier
+            // arrivals are just kept until the roster tells the node whose proofs to check.
+            let told = if accepted.is_unit() {
+                vec![format!(
+                    "received from {}; waiting for the roster",
+                    out.all(&proved)
+                )]
+            } else {
+                settled(out, &proved, &checked, "valid")
+            };
             out.add(
                 "dkg",
                 "5 · The others' proofs of their key shares",
@@ -478,7 +473,7 @@ impl E3State {
             out.add("dkg", "8 · The committee key", told);
         }
         if !dkg.get("published").flag() {
-            if let Some(round) = round(out, aggregation.get("failover")) {
+            if let Some(round) = round(out, aggregation.get("failover"), true) {
                 out.add("dkg", "Who publishes the key", round);
             }
         }
@@ -573,7 +568,8 @@ impl E3State {
             out.add("decryption", "The plaintext", told);
         }
         if work.variant() != "Submitted" {
-            if let Some(round) = round(out, decryption.get("failover")) {
+            let timed = work.variant() == "Idle" && self.decryption_failure.is_none();
+            if let Some(round) = round(out, decryption.get("failover"), timed) {
                 out.add("decryption", "Who publishes the plaintext", round);
             }
         }
@@ -736,6 +732,14 @@ impl E3State {
     }
 }
 
+fn dealer_members(dealers: &Tree) -> Vec<Address> {
+    dealers
+        .items()
+        .iter()
+        .filter_map(|dealer| dealer.get("member").address())
+        .collect()
+}
+
 /// The addresses of `all` that are not in `taken`, in their order.
 fn without(all: &[Address], taken: &[Address]) -> Vec<Address> {
     let left = all.iter().filter(|address| !taken.contains(address));
@@ -773,15 +777,16 @@ fn settled(out: &Facts, from: &[Address], verdicts: &[(Address, bool)], good: &s
 }
 
 /// Who aggregates a phase now, by this node's clock, and until when.
-fn round(out: &Facts, failover: &Tree) -> Option<String> {
+fn round(out: &Facts, failover: &Tree, timed: bool) -> Option<String> {
     let round = failover.get("round");
     let aggregator = round.get("aggregator").address()?;
-    let mut told = match round.get("deadline").number() {
-        Some(deadline) => format!(
+    let mut told = match (timed, round.get("deadline").number()) {
+        (false, _) => out.name(&aggregator),
+        (true, Some(deadline)) => format!(
             "{}, until {deadline} s by this node's clock; then the next member in party order",
             out.name(&aggregator)
         ),
-        None => format!("{}: no member is left to take over", out.name(&aggregator)),
+        (true, None) => format!("{}: no member is left to take over", out.name(&aggregator)),
     };
     let convicted = failover.get("convicted").addresses();
     if !convicted.is_empty() {

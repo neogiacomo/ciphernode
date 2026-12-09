@@ -69,10 +69,11 @@ Here is the same life in more detail. The words in bold are the ones the rest of
    valid shares combine into the plaintext, and combining them needs no secret. So an aggregator,
    which can be any member, even one outside the roster, combines them and publishes the plaintext
    on chain, again with a proof.
-6. **The end.** With the plaintext on chain the E3 is complete, and each member deletes what it
-   stored for it, its key share included. If a stage outlasts its deadline instead, a node calls the
-   contract to mark the E3 failed, and a second call settles it: the requester is refunded and the
-   honest members are paid.
+6. **The end.** With the plaintext on chain the E3 is complete. A member normally deletes what it
+   stored for it, including its secret key share. It keeps the E3 and the share while an accusation
+   window is open, or for up to one vote window if evidence is still on its way. If a stage
+   outlasts its deadline instead, a node calls the contract to mark the E3 failed, and a second
+   call settles it: the requester is refunded and the honest members are paid.
 
 One more thing can happen at any time after the committee exists. A member that receives a signed
 proof which fails can **accuse** its signer. It shows the proof to the other members, who check the

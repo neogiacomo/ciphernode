@@ -238,6 +238,76 @@ fn a_stalled_key_publisher_hands_over_to_the_next_member() {
 }
 
 #[test]
+fn a_ciphertext_read_for_one_e3_passes_another_e3s_key_deadline() {
+    let mut world = world(Setup {
+        operators: 3,
+        terms: Terms {
+            compute: Some(2_519),
+            ..Terms::default()
+        },
+        ..Setup::default()
+    });
+    stage(&mut world, "KeyPublished");
+    world
+        .make(Move::Request {
+            terms: Terms::default(),
+        })
+        .unwrap();
+    until(
+        &mut world,
+        Until::Stage {
+            e3: 2,
+            stage: "CommitteeFinalized".into(),
+        },
+    );
+    let committee = world.committee(2).unwrap();
+    world.set_stalled(committee[0], true).unwrap();
+    // The second member's key budget for E3 2 expires at 2639. E3 1's ciphertext lands at 2640.
+    until(&mut world, Until::Time { at: 2_638 });
+    let timer = world
+        .state(0)
+        .flights
+        .into_iter()
+        .find(|f| f.kind == "tick" && f.lane == committee[1])
+        .unwrap();
+    assert_eq!(timer.due, 2_639);
+    world.act(timer.id, "delay", 10).unwrap();
+    until(&mut world, Until::Time { at: 2_640 });
+    let event = world
+        .events()
+        .iter()
+        .rev()
+        .find(|e| e.lane == committee[1])
+        .unwrap();
+    let Body::Step(step) = &event.body else {
+        panic!("a chain read")
+    };
+    assert_eq!(step.input.name, "CiphertextReady");
+    assert_eq!(event.e3, Some(1));
+    assert!(step
+        .deadlines
+        .iter()
+        .any(|fx| fx.e3 == 2 && fx.label.name == "CheckKeyshare"));
+    let [other] = &step.other_e3s[..] else {
+        panic!("only E3 2 also changed")
+    };
+    assert_eq!(other.e3, 2);
+    assert!(other.change.handovers.iter().any(|h| h.took_over));
+    assert!(event.summary.contains("For E3 2 it took over"));
+    let inspected = world.inspect_step(event.id, Some(2), false).unwrap();
+    let changed = inspected
+        .facts
+        .iter()
+        .find(|f| f.name == "This node")
+        .unwrap();
+    assert_eq!(changed.was, other.change.before);
+    assert_eq!(Some(&changed.value), other.change.after.as_ref());
+    assert!(inspected.state.is_empty());
+    assert_eq!(world.inspect(event.id).unwrap().e3, Some(1));
+    assert!(world.inspect_step(event.id, Some(3), false).is_none());
+}
+
+#[test]
 fn a_silent_requester_fails_the_e3_which_is_settled_and_let_go() {
     let mut world = world(Setup {
         terms: Terms {
@@ -257,6 +327,8 @@ fn a_member_down_through_the_dkg_catches_up_and_lets_the_e3_go() {
     let member = party(&world, 2);
     world.set_online(member, false).expect("up");
     stage(&mut world, "KeyPublished");
+    // At restart the reader can see the committee, but not the just-published key.
+    world.set_lag(member, 1).unwrap();
     world.set_online(member, true).expect("down");
     let restart = world.events().last().expect("the restart");
     assert!(matches!(&restart.body, Body::Restart(view) if view.catch_up > 0));
@@ -279,6 +351,21 @@ fn a_member_down_through_the_dkg_catches_up_and_lets_the_e3_go() {
         .iter()
         .any(|e| e.item == Some(item)
             && matches!(&e.body, Body::Step(step) if step.log == Some(log))));
+    let caught_up = world
+        .events()
+        .iter()
+        .find(|e| e.cause == Some(restart) && matches!(e.body, Body::CaughtUp { .. }))
+        .unwrap();
+    assert!(caught_up.summary.contains("the confirmed head it can see"));
+    let key = world
+        .events()
+        .iter()
+        .find(|e| {
+            e.lane == member
+                && matches!(&e.body, Body::Step(step) if step.input.name == "KeyPublished")
+        })
+        .unwrap();
+    assert!(caught_up.at < key.at);
 }
 
 #[test]
@@ -805,6 +892,165 @@ fn a_step_says_what_the_node_holds_and_what_it_changed() {
         fact(&held, "The ciphertext"),
         "fetched, and checked against the chain's hash; the plaintext is due by 4021 s"
     );
+
+    // Only idle members use the plaintext takeover deadline. The aggregator keeps its turn
+    // while checking and combining, even though its round still stores a deadline.
+    assert!(fact(&held, "Who publishes the plaintext").contains("until"));
+    for job in ["CheckShares", "AggregatePlaintext"] {
+        let event = world
+            .events()
+            .iter()
+            .find(|event| {
+                let Body::Step(step) = &event.body else {
+                    return false;
+                };
+                event.lane == 4
+                    && event.part == Some(crate::view::Part::Decryption)
+                    && step.effects.iter().any(|fx| fx.label.name == job)
+            })
+            .expect("the plaintext aggregator started the job");
+        let inspected = world.inspect(event.id).unwrap();
+        let round = inspected
+            .facts
+            .iter()
+            .find(|f| f.name == "Who publishes the plaintext")
+            .unwrap();
+        assert_eq!(round.value, "op 4 (itself)");
+    }
+}
+
+#[test]
+fn accepting_a_stored_roster_reports_the_handover_and_starts_the_waiting_checks() {
+    let mut world = world(Setup::default());
+    until(&mut world, Until::Time { at: 110 });
+    let (first, last) = (party(&world, 0), party(&world, 2));
+    // The last party's roster budget starts ten seconds after the others'.
+    for f in world
+        .state(0)
+        .flights
+        .into_iter()
+        .filter(|f| f.name == "Ready" && f.lane == last)
+    {
+        world.act(f.id, "delay", 10).unwrap();
+    }
+    until(&mut world, Until::Time { at: 111 });
+    for f in world
+        .state(0)
+        .flights
+        .into_iter()
+        .filter(|f| f.name == "Roster")
+    {
+        world.act(f.id, "drop", 0).unwrap();
+    }
+    until(&mut world, Until::Time { at: 116 });
+    world.set_online(first, false).unwrap();
+    until(&mut world, Until::Time { at: 720 });
+    let name = "5 · The others' proofs of their key shares";
+    let waiting = fact(&facts(&world, last), name);
+    assert!(waiting.contains("waiting for the roster"), "{waiting}");
+    let timer = world
+        .state(0)
+        .flights
+        .into_iter()
+        .find(|f| f.kind == "tick" && f.lane == last)
+        .unwrap();
+    assert_eq!(timer.due, 721);
+    world.act(timer.id, "delay", 5).unwrap();
+    until(&mut world, Until::Time { at: 726 });
+    let row = world
+        .events()
+        .iter()
+        .find(|e| e.item == Some(timer.id))
+        .unwrap();
+    let Body::Step(step) = &row.body else {
+        panic!("a timer")
+    };
+    assert!(row.summary.contains("its timer fired"));
+    assert!(row.summary.contains("as the aggregator for the roster"));
+    assert!(step
+        .deadlines
+        .iter()
+        .any(|fx| fx.label.name == "RosterAccepted"));
+    let inspected = world.inspect(row.id).unwrap();
+    assert!(inspected
+        .facts
+        .iter()
+        .all(|f| f.name != "Who proposes the roster"));
+    let checks = inspected.facts.iter().find(|f| f.name == name).unwrap();
+    assert!(checks.value.contains("being checked"));
+    assert_eq!(checks.was.as_deref(), Some(waiting.as_str()));
+    let first_accepts = world
+        .events()
+        .iter()
+        .find(|e| e.lane == first && e.summary.contains("accepted it"))
+        .unwrap();
+    assert!(matches!(&first_accepts.body, Body::Step(s) if s.change.handovers.is_empty()));
+}
+
+#[test]
+fn a_larger_ready_list_in_a_small_committee_changes_that_reporters_fact() {
+    use crate::view::{changed, facts, Names};
+    use e3_protocol::{
+        dkg::{Dealer, DkgMessage},
+        node::{Body, ChainFact, Input, Node, PeerMessage},
+        testing::{finalized, requested},
+        Machine,
+    };
+    let me = address(1);
+    let names = Names::new((1..=19).map(|n| (address(n), n)));
+    let mut node = Node::new(me);
+    let mut request = requested(1, e3(1));
+    let Input::Chain(event) = &mut request else {
+        unreachable!()
+    };
+    let ChainFact::E3Requested { params, .. } = &mut event.fact else {
+        unreachable!()
+    };
+    params.committee_size = Size::Small.committee();
+    node.step(1, request);
+    node.step(2, finalized(2, e3(1), (1..=19).map(address).collect()));
+    let ready = |count| {
+        let mut dealers: Vec<_> = (1..=count)
+            .map(|n| Dealer {
+                member: address(n),
+                contribution: B256::ZERO,
+            })
+            .collect();
+        dealers.sort_by_key(|dealer| dealer.member);
+        Input::Peer(PeerMessage {
+            e3: e3(1),
+            sender: address(2),
+            body: Body::Dkg(DkgMessage::Ready(dealers)),
+        })
+    };
+    node.step(3, ready(14));
+    let before = facts(&node, Some(&e3(1)), me, &names);
+    node.step(4, ready(15));
+    let (after, _) = changed(before, facts(&node, Some(&e3(1)), me, &names));
+    let updated = after
+        .iter()
+        .find(|f| f.name.contains("op 2") && f.was.is_some())
+        .unwrap();
+    assert!(updated.value.contains("op 15"));
+    assert!(!updated.was.as_ref().unwrap().contains("op 15"));
+}
+
+#[test]
+fn a_key_cutoff_failure_groups_the_tick_under_encryption_keys() {
+    use crate::view::{step_part, Part};
+    use e3_protocol::{
+        node::{Input, Node},
+        testing::{finalized, requested, TIMING},
+        Machine,
+    };
+    let mut node = Node::new(address(1));
+    node.step(1, requested(1, e3(1)));
+    node.step(2, finalized(2, e3(1), (1..=3).map(address).collect()));
+    let cutoff = TIMING.key_cutoff();
+    let idle = node.step(cutoff - 1, Input::Tick);
+    assert_eq!(step_part(&Input::Tick, &idle), None);
+    let failed = node.step(cutoff, Input::Tick);
+    assert_eq!(step_part(&Input::Tick, &failed), Some(Part::EncryptionKey));
 }
 
 #[test]

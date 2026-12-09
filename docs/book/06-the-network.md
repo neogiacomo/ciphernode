@@ -143,10 +143,12 @@ A node answers with bytes only when the proof names an operator on the committee
 and names the very peer on this connection. A peer that claims to be a member without a valid proof
 is disconnected and refused for a while (D55).
 
-Eight blobs are served at once, one for each member. A request beyond the free places waits its turn
-and is not refused, because a committee asks for its blobs all at once, and a refusal would cost it
-the wait of a re-send. With one place each, the faulty members that a committee tolerates cannot
-occupy all eight, however slowly they read.
+A node serves up to eight blobs at once, at most one per member. Each member can have two requests
+outstanding at that node, counting both those waiting and the one being served. Within that limit
+a request waits for a place; a third outstanding request gets a reply with no blob. This lets a
+committee ask for its blobs together without making every member wait for a re-send. With one
+place each, the faulty members that a committee tolerates cannot occupy all eight, however slowly
+they read.
 
 ## Sending again
 
@@ -245,16 +247,16 @@ Previous: [5. The blockchain](05-the-blockchain.md) · [Contents](README.md) · 
 [7. Operating and testing](07-operating-and-testing.md)
 
 [`Envelope::open`]: ../../crates/protocol/src/wire.rs#L67
-[`Node::classify`]: ../../crates/protocol/src/node.rs#L1177
+[`Node::classify`]: ../../crates/protocol/src/node.rs#L1189
 [`E3::classify`]: ../../crates/protocol/src/e3.rs#L567
 [`Resend::due`]: ../../crates/protocol/src/resend.rs#L88
 [`behaviour.rs`]: ../../crates/ciphernode/p2p/src/behaviour.rs
 [`Driver::on_gossip`]: ../../crates/ciphernode/p2p/src/driver.rs#L666
 [`Driver::on_asked`]: ../../crates/ciphernode/p2p/src/driver.rs#L807
 [`keys_announced_before_the_committee_is_known_are_fetched_once_it_is`]:
-  ../../crates/protocol/src/node.rs#L2131
-[`a_sender_over_its_share_of_the_hold_is_refused`]: ../../crates/protocol/src/node.rs#L2219
-[`a_failed_fetch_lets_the_next_copy_try_again`]: ../../crates/protocol/src/node.rs#L2274
+  ../../crates/protocol/src/node.rs#L2143
+[`a_sender_over_its_share_of_the_hold_is_refused`]: ../../crates/protocol/src/node.rs#L2231
+[`a_failed_fetch_lets_the_next_copy_try_again`]: ../../crates/protocol/src/node.rs#L2286
 [`a_message_goes_again_at_doubling_intervals_up_to_five_minutes_for_eight_hours`]:
   ../../crates/protocol/src/resend.rs#L117
 [`a_broadcast_reaches_every_peer_and_its_blobs_come_on_request`]:

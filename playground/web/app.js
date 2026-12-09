@@ -602,6 +602,8 @@ function idleTick(event) {
     event.type === "step" &&
     event.input.kind === "tick" &&
     !event.part &&
+    event.before === event.after &&
+    !event.other_e3s?.length &&
     !event.deadlines.length &&
     !event.effects.length &&
     !event.stopped.length
@@ -615,9 +617,15 @@ function visible(event) {
   return true;
 }
 
+// A row belongs to its input, but its journal entry can also pass another E3's deadline.
+function stepFor(event, e3) {
+  if (event.type !== "step") return null;
+  return event.e3 === e3 ? event : event.other_e3s?.find((other) => other.e3 === e3);
+}
+
 function quiet(event) {
   if (idleTick(event) || event.type === "refused") return true;
-  return store.chain.length > 1 && event.e3 !== null && event.e3 !== view.focus;
+  return store.chain.length > 1 && event.e3 !== null && event.e3 !== view.focus && !stepFor(event, view.focus);
 }
 
 function renderRows() {
@@ -1962,7 +1970,7 @@ const SCENARIOS = [
       watchFor("The first aggregator asks to publish; its writer holds the call.", BOOK.outbox,
         (e) => e.lane === party(0) && asked("submit", "PublishCommittee", (fx) => fx.status === "held")(e)),
       watchFor("Another member takes over on its own clock.", BOOK.failover,
-        (e) => e.e3 === 1 && e.handovers?.some((h) => h.part === "dkg-8" && h.took_over)),
+        (e) => stepFor(e, 1)?.handovers?.some((h) => h.part === "dkg-8" && h.took_over)),
       watchFor("The chain accepts a different member’s key publication.", BOOK.committeeKey,
         (e) => logged("KeyPublished")(e) && e.from_lane !== party(0)),
     ],
@@ -2055,7 +2063,10 @@ const SCENARIOS = [
         logged("Failed", (f) => f.detail === "ComputeTimeout")),
       watchFor("The chain settles the failure.", BOOK.fails, logged("FailureSettled")),
       watchFor("A member lets the failed E3 go.", BOOK.leaving,
-        (e) => e.e3 === 1 && e.type === "step" && e.before === "the E3 failed" && e.after === null),
+        (e) => {
+          const change = stepFor(e, 1);
+          return change?.before === "the E3 failed" && change.after === null;
+        }),
     ],
     run: async () => {
       must(await reset({ ...PLAIN, terms: { ...PLAIN.terms, compute: null } }));

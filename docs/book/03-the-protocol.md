@@ -614,8 +614,8 @@ In the tests:
 Previous: [2. The architecture](02-the-architecture.md) · [Contents](README.md) · Next:
 [4. The cryptography](04-the-cryptography.md)
 
-[`Node::apply_chain`]: ../../crates/protocol/src/node.rs#L867
-[`Node::rank`]: ../../crates/protocol/src/node.rs#L1105
+[`Node::apply_chain`]: ../../crates/protocol/src/node.rs#L879
+[`Node::rank`]: ../../crates/protocol/src/node.rs#L1117
 [`candidates`]: ../../crates/protocol/src/selection.rs#L57
 [`keys.rs`]: ../../crates/protocol/src/dkg/keys.rs
 [`Dkg::is_usable`]: ../../crates/protocol/src/dkg/roster.rs#L173
@@ -628,7 +628,7 @@ Previous: [2. The architecture](02-the-architecture.md) · [Contents](README.md)
 [`E3::owed`]: ../../crates/protocol/src/e3.rs#L826
 [`E3::keeps`]: ../../crates/protocol/src/e3.rs#L296
 [`a_node_takes_at_most_as_many_e3s_at_once_as_it_has_tickets`]:
-  ../../crates/protocol/src/node.rs#L1718
+  ../../crates/protocol/src/node.rs#L1730
 [`at_the_key_cutoff_h_valid_keys_suffice`]: ../../crates/protocol/src/dkg/tests/keys.rs#L105
 [`a_later_member_s_roster_waits_until_the_aggregator_s_budget_runs_out`]:
   ../../crates/protocol/src/dkg/tests/roster.rs#L64
@@ -639,5 +639,5 @@ Previous: [2. The architecture](02-the-architecture.md) · [Contents](README.md)
 [`a_member_votes_for_an_accusation_once_its_own_check_of_the_proof_fails`]:
   ../../crates/protocol/src/accusation/tests.rs#L288
 [`a_stalled_stage_is_marked_failed_once_in_this_node_s_turn`]:
-  ../../crates/protocol/src/node.rs#L2482
+  ../../crates/protocol/src/node.rs#L2494
 [`members_that_accept_a_roster_accept_the_same_one`]: ../../crates/testing/sim/src/tests/dkg.rs#L73

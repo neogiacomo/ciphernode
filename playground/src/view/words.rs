@@ -7,7 +7,7 @@
 //! The protocol's values in plain words, in the book's vocabulary: what a node took in, what it
 //! did about it, and the story the inspector tells when a delivery is selected.
 
-use super::{e3_number, Handover, Names};
+use super::{e3_number, Handover, Names, OtherE3};
 use alloy_primitives::{Address, B256};
 use e3_protocol::{
     accusation::{AccusationMessage, AccusationWork, AccusationWorkResult, Verdict},
@@ -466,7 +466,7 @@ pub fn input_phrase(input: &Input, names: &Names) -> String {
             count => format!("got its {count} signatures from the operator key"),
         },
         Input::Fetched(_) => "got the ciphertext's bytes".into(),
-        Input::Tick => "woke up at a time it had asked for".into(),
+        Input::Tick => "woke up when its timer fired".into(),
         Input::Eligibility(answer) => match answer.eligible {
             Some(_) => "learned which operators are eligible".into(),
             None => "got no answer on who is eligible".into(),
@@ -774,6 +774,7 @@ pub enum After {
 /// One step of an operator's node, for the words about it.
 pub struct Turn<'a> {
     pub lane: u64,
+    pub e3: Option<u64>,
     pub input: &'a Input,
     /// What admission decided, for an announcement.
     pub admission: Option<&'a str>,
@@ -786,6 +787,7 @@ pub struct Turn<'a> {
     pub again: &'a BTreeSet<B256>,
     /// What the step changed in whom the node takes for an aggregator, as `handovers` tells it.
     pub handovers: &'a [Handover],
+    pub other_e3s: &'a [OtherE3],
     pub after: After,
 }
 
@@ -799,8 +801,12 @@ pub struct Told {
 
 /// What a step asked for, told with what it took in: the roster's own notes come first, as the
 /// decision before the work, and an effect about the very thing that came in says "it".
-fn acts(turn: &Turn, effects: &[Effect], names: &Names) -> Vec<String> {
-    let input = turn.input;
+fn acts(
+    input: Option<&Input>,
+    effects: &[Effect],
+    again: &BTreeSet<B256>,
+    names: &Names,
+) -> Vec<String> {
     let roster = |effect: &Effect| matches!(effect, Effect::Gossip(message) if message.body.kind() == Kind::Roster);
     let rank = |effect: &&Effect| match effect {
         Effect::Gossip(message) if message.body.kind() == Kind::Ready => 0,
@@ -815,24 +821,24 @@ fn acts(turn: &Turn, effects: &[Effect], names: &Names) -> Vec<String> {
         .iter()
         .filter(|effect| matches!(effect, Effect::Run(job) if !job.work.proves()));
     let proposed = match input {
-        Input::Announced(message) => message.body.kind() == Kind::Roster,
+        Some(Input::Announced(message)) => message.body.kind() == Kind::Roster,
         _ => false,
     };
     let about = About {
         announced: match input {
-            Input::Announced(message) => Some(message),
+            Some(Input::Announced(message)) => Some(message),
             _ => None,
         },
         checked: match input {
-            Input::Peer(message) if checks.count() == 1 => Some(message),
+            Some(Input::Peer(message)) if checks.count() == 1 => Some(message),
             _ => None,
         },
         roster: proposed || effects.iter().any(roster),
         failed: match input {
-            Input::Job(done) => failing(&done.result),
+            Some(Input::Job(done)) => failing(&done.result),
             _ => false,
         },
-        again: Some(turn.again),
+        again: Some(again),
     };
     phrases(ordered, names, &about)
 }
@@ -910,8 +916,17 @@ fn headline(turn: &Turn, names: &Names, took: &str) -> String {
 pub fn told(turn: &Turn, names: &Names) -> Told {
     let took = input_phrase(turn.input, names);
     let hold = turn.admission == Some("Hold");
-    let passed = acts(turn, turn.deadlines, names);
-    let asked = acts(turn, turn.effects, names);
+    let mut passed = Vec::new();
+    for group in turn.deadlines.chunk_by(|a, b| a.e3() == b.e3()) {
+        let e3 = e3_number(&group[0].e3());
+        let actions = acts(None, group, turn.again, names);
+        if Some(e3) == turn.e3 {
+            passed.extend(actions);
+        } else {
+            passed.push(format!("{} for E3 {e3}", series(&actions)));
+        }
+    }
+    let asked = acts(Some(turn.input), turn.effects, turn.again, names);
     let stalled = match turn.held {
         0 => None,
         1 => Some("its stalled writer holds the call back"),
@@ -927,6 +942,22 @@ pub fn told(turn: &Turn, names: &Names) -> Told {
     // A handover can follow an expulsion as well as an expired timer.
     for handover in turn.handovers {
         story.push_str(&format!(" It {}.", handover.words));
+    }
+    for other in turn.other_e3s {
+        for handover in &other.change.handovers {
+            story.push_str(&format!(" For E3 {} it {}.", other.e3, handover.words));
+        }
+        if other.change.before != other.change.after {
+            match &other.change.after {
+                Some(after) => {
+                    story.push_str(&format!(" Its work on E3 {} is now at: {after}.", other.e3))
+                }
+                None => story.push_str(&format!(
+                    " It lets E3 {} go: it owes nothing more for it.",
+                    other.e3
+                )),
+            }
+        }
     }
     // A timer brings nothing but the times that have passed: what they ask for is all it does.
     let woke = matches!(turn.input, Input::Tick);
@@ -952,7 +983,11 @@ pub fn told(turn: &Turn, names: &Names) -> Told {
     if let Some(stalled) = stalled {
         story.push_str(&format!(" {}.", capital(stalled)));
     }
-    let quiet = passed.is_empty() && asked.is_empty() && turn.handovers.is_empty() && !hold;
+    let quiet = passed.is_empty()
+        && asked.is_empty()
+        && turn.handovers.is_empty()
+        && turn.other_e3s.is_empty()
+        && !hold;
     match &turn.after {
         After::LetGo => story.push_str(" It lets the E3 go: it owes nothing more for it."),
         After::NotSelected => story.push_str(" It is not on the committee, so it lets the E3 go."),
