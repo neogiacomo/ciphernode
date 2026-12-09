@@ -249,8 +249,8 @@ Previous: [5. The blockchain](05-the-blockchain.md) · [Contents](README.md) · 
 [`E3::classify`]: ../../crates/protocol/src/e3.rs#L567
 [`Resend::due`]: ../../crates/protocol/src/resend.rs#L88
 [`behaviour.rs`]: ../../crates/ciphernode/p2p/src/behaviour.rs
-[`Driver::on_gossip`]: ../../crates/ciphernode/p2p/src/driver.rs#L635
-[`Driver::on_asked`]: ../../crates/ciphernode/p2p/src/driver.rs#L776
+[`Driver::on_gossip`]: ../../crates/ciphernode/p2p/src/driver.rs#L666
+[`Driver::on_asked`]: ../../crates/ciphernode/p2p/src/driver.rs#L807
 [`keys_announced_before_the_committee_is_known_are_fetched_once_it_is`]:
   ../../crates/protocol/src/node.rs#L2131
 [`a_sender_over_its_share_of_the_hold_is_refused`]: ../../crates/protocol/src/node.rs#L2219
@@ -258,8 +258,8 @@ Previous: [5. The blockchain](05-the-blockchain.md) · [Contents](README.md) · 
 [`a_message_goes_again_at_doubling_intervals_up_to_five_minutes_for_eight_hours`]:
   ../../crates/protocol/src/resend.rs#L117
 [`a_broadcast_reaches_every_peer_and_its_blobs_come_on_request`]:
-  ../../crates/ciphernode/p2p/src/driver/tests.rs#L280
+  ../../crates/ciphernode/p2p/src/driver/tests.rs#L294
 [`a_message_from_an_operator_the_node_does_not_know_is_not_taken`]:
-  ../../crates/ciphernode/p2p/src/driver/tests.rs#L403
+  ../../crates/ciphernode/p2p/src/driver/tests.rs#L421
 [`a_peer_that_shows_the_proof_of_another_peer_gets_nothing_and_is_dropped`]:
-  ../../crates/ciphernode/p2p/src/driver/tests.rs#L535
+  ../../crates/ciphernode/p2p/src/driver/tests.rs#L555

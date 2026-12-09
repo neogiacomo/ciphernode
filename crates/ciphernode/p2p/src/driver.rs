@@ -124,9 +124,20 @@ pub struct P2p {
 }
 
 enum Command {
-    Publish { envelope: Envelope, done: Done },
-    Fetch { message: PeerMessage, done: Done },
-    Close { done: oneshot::Sender<()> },
+    Publish {
+        envelope: Envelope,
+        done: Done,
+    },
+    Fetch {
+        message: PeerMessage,
+        done: Done,
+    },
+    Close {
+        done: oneshot::Sender<()>,
+    },
+    /// How many peers the node knows on its topic, which a test waits for.
+    #[cfg(test)]
+    TopicPeers(oneshot::Sender<usize>),
 }
 
 impl P2p {
@@ -277,6 +288,18 @@ async fn listening(
     .map_err(|_| P2pError::Listen(Multiaddr::empty(), "no address in time".into()))?
 }
 
+#[cfg(test)]
+impl P2p {
+    /// How many peers this node knows on its topic. A message it publishes goes only to those.
+    pub(crate) async fn topic_peers(&self) -> usize {
+        let (done, count) = oneshot::channel();
+        if self.send(Command::TopicPeers(done)).is_err() {
+            return 0;
+        }
+        count.await.unwrap_or(0)
+    }
+}
+
 impl Network for P2p {
     async fn publish(&self, envelope: Envelope) -> Result<(), NetworkError> {
         let (done, result) = oneshot::channel();
@@ -412,6 +435,10 @@ impl<S: BlobStore> Driver<S> {
                         let _ = done.send(());
                         return;
                     }
+                    #[cfg(test)]
+                    Some(Command::TopicPeers(done)) => {
+                        let _ = done.send(self.subscribed().len());
+                    }
                     None => {
                         self.drain().await;
                         return;
@@ -473,16 +500,20 @@ impl<S: BlobStore> Driver<S> {
         }
     }
 
-    fn check_subscriptions(&mut self, now: Instant) {
+    /// The peers that gossip knows on the network's topic: those a message it publishes goes to.
+    fn subscribed(&self) -> HashSet<PeerId> {
         let topic = self.protocols.topic.hash();
-        let subscribed: HashSet<PeerId> = self
-            .swarm
+        self.swarm
             .behaviour()
             .gossipsub
             .all_peers()
             .filter(|(_, topics)| topics.contains(&&topic))
             .map(|(peer, _)| *peer)
-            .collect();
+            .collect()
+    }
+
+    fn check_subscriptions(&mut self, now: Instant) {
+        let subscribed = self.subscribed();
         let stale = self
             .swarm
             .behaviour_mut()

@@ -320,29 +320,29 @@ const snippets = {
     "anchor": 68,
     "text": "const MAX_CLOCK_AHEAD: u64 = 2 * 60;"
   },
-  "crates/ciphernode/p2p/src/driver.rs#L635": {
-    "start": 630,
-    "anchor": 635,
+  "crates/ciphernode/p2p/src/driver.rs#L666": {
+    "start": 661,
+    "anchor": 666,
     "text": "/// Passes on every fresh envelope that opens and comes from an admitted sender, whoever it is\n/// for; queues the ones for this node, and remembers who sent each, to fetch its blobs from.\n/// Another sender's envelope, or an old copy, is ignored without blaming the peer that passed\n/// it on: a node whose chain reader is ahead may know an operator this one does not yet, and\n/// a clock may be off.\nfn on_gossip(&mut self, propagation: PeerId, id: MessageId, message: gossipsub::Message) {\n    let envelope = Envelope::decode(&message.data);\n    let fresh = envelope\n        .as_ref()\n        .is_some_and(|envelope| fresh(envelope.sent_at, unix_now()));\n    let opened = envelope.and_then(Envelope::open);\n    let admitted = fresh\n        && opened\n            .as_ref()\n            .is_some_and(|opened| self.admission.borrow().senders.contains(&opened.sender));\n    let acceptance = match (&opened, admitted) {\n        (Some(_), true) => MessageAcceptance::Accept,\n        (Some(_), false) => MessageAcceptance::Ignore,\n        (None, _) => MessageAcceptance::Reject,\n    };\n    self.swarm\n        .behaviour_mut()\n        .gossipsub\n        .report_message_validation_result(&id, &propagation, acceptance);\n    let me = self.proof.operator;\n    let Some(peer_message) = opened.filter(|opened| admitted && opened.is_for(me)) else {\n        return;\n    };\n    let mut peers: Vec<PeerId> = message.source.into_iter().collect();\n    if !peers.contains(&propagation) {\n        peers.push(propagation);\n    }\n    // A bootstrap peer offers no blobs. Who carried a message does not matter otherwise: its\n    // signature says who wrote it, and refusing the first copy would make the network's own\n    // duplicate filter drop the honest copies behind it.\n    let book = &self.swarm.behaviour().peers;\n    peers.retain(|peer| !book.takes_no_messages(peer));\n    if !peers.is_empty() {\n        self.sources.insert(peer_message.id(), peers);\n    }\n    let sender = peer_message.sender;\n    if !self.inbox.push(peer_message, message.data.len() as u64) {\n        if let Some(held_back) = self.refused.pass() {\n            warn!(%sender, held_back, \"the node's inbox has no room for this sender\");\n        }\n    }\n}"
   },
-  "crates/ciphernode/p2p/src/driver.rs#L776": {
-    "start": 773,
-    "anchor": 776,
+  "crates/ciphernode/p2p/src/driver.rs#L807": {
+    "start": 804,
+    "anchor": 807,
     "text": "/// Takes a peer's request for a blob. Only a member of the blob's E3 gets an answer with\n/// bytes. The claim costs nothing to check, so it comes first; a peer that claims a member it\n/// cannot prove to be is dropped, so a false claim costs it a new identity and connection.\nfn on_asked(\n    &mut self,\n    peer: PeerId,\n    request: InboundRequestId,\n    asked: BlobRequest,\n    channel: ResponseChannel<Option<ByteBuf>>,\n) {\n    let BlobRequest {\n        e3,\n        hash,\n        requester,\n    } = asked;\n    if !self.may_read(e3, requester.operator) {\n        self.answer_nothing(channel);\n        return;\n    }\n    if !requester.holds_for(&peer.to_bytes()) {\n        if let Some(held_back) = self.refused.pass() {\n            let operator = requester.operator;\n            warn!(%peer, %operator, held_back, \"a peer claimed to be a member it cannot prove to be\");\n        }\n        self.refuse(peer);\n        return;\n    }\n    let member = requester.operator;\n    let asked = Asked {\n        e3,\n        hash,\n        member,\n        channel,\n    };\n    match self.serving.ask(request, member, asked) {\n        Ok(()) => self.serve_next(),\n        Err(Asked { channel, .. }) => self.answer_nothing(channel),\n    }\n}"
   },
-  "crates/ciphernode/p2p/src/driver/tests.rs#L280": {
-    "start": 278,
-    "anchor": 280,
+  "crates/ciphernode/p2p/src/driver/tests.rs#L294": {
+    "start": 292,
+    "anchor": 294,
     "text": "/// A message arrives before its blobs; a fetch brings them from its publisher.\n#[tokio::test(flavor = \"multi_thread\")]\nasync fn a_broadcast_reaches_every_peer_and_its_blobs_come_on_request() {\n    let [first, second, third] = network().await;\n    let mut peers = [second, third];\n    let message = key(&first, 1);\n    // One copy can go before a peer that just connected is on the topic, and never reach it.\n    heard_by(&first, 1, &mut peers, &message).await;\n    for node in &peers {\n        assert!(message.blobs().iter().all(|blob| !node.blobs.has(blob)));\n        fetch(node, message.clone()).await.unwrap();\n        assert!(message.blobs().iter().all(|blob| node.blobs.has(blob)));\n    }\n}"
   },
-  "crates/ciphernode/p2p/src/driver/tests.rs#L403": {
-    "start": 400,
-    "anchor": 403,
+  "crates/ciphernode/p2p/src/driver/tests.rs#L421": {
+    "start": 418,
+    "anchor": 421,
     "text": "/// A node takes a message only from an operator its chain reader has named; until then it\n/// neither delivers the message nor passes it on.\n#[tokio::test(flavor = \"multi_thread\")]\nasync fn a_message_from_an_operator_the_node_does_not_know_is_not_taken() {\n    let [first, mut second, _third] = network().await;\n    second.p2p.admit(team([2, 3]));\n    let message = key(&first, 1);\n    publish(&first, signed(message.clone(), 1, 10)).await;\n    nothing(&mut second, Duration::from_secs(3)).await;\n    second.p2p.admit(team(1..=3));\n    publish(&first, signed(message.clone(), 1, 70)).await;\n    assert_eq!(received(&mut second).await, message);\n}"
   },
-  "crates/ciphernode/p2p/src/driver/tests.rs#L535": {
-    "start": 533,
-    "anchor": 535,
+  "crates/ciphernode/p2p/src/driver/tests.rs#L555": {
+    "start": 553,
+    "anchor": 555,
     "text": "/// Operator 2's real proof, shown by a peer it does not name.\n#[tokio::test(flavor = \"multi_thread\")]\nasync fn a_peer_that_shows_the_proof_of_another_peer_gets_nothing_and_is_dropped() {\n    let first = node(1, Vec::new()).await;\n    let dir = tempfile::tempdir().unwrap();\n    let store = FileBlobs::open(dir.path()).unwrap();\n    let copied = proof_of(2, &config(2, Vec::new()));\n    let identity = config(4, first.p2p.listening().to_vec());\n    let (p2p, inbound) = P2p::join(identity, true, copied, store.clone())\n        .await\n        .unwrap();\n    p2p.admit(team(1..=3));\n    let mut impostor = [Node {\n        p2p,\n        inbound,\n        blobs: store.of(e3(1)),\n        store,\n        _dir: dir,\n    }];\n    let message = key(&first, 1);\n    heard_by(&first, 1, &mut impostor, &message).await;\n\n    let result = fetch(&impostor[0], message.clone()).await;\n    assert!(\n        matches!(result, Err(NetworkError::Unavailable)),\n        \"{result:?}\"\n    );\n    assert!(message\n        .blobs()\n        .iter()\n        .all(|blob| !impostor[0].blobs.has(blob)));\n    for _ in 0..60 {\n        if first.p2p.connected() == 0 {\n            return;\n        }\n        tokio::time::sleep(Duration::from_millis(500)).await;\n    }\n    panic!(\"the impostor stayed connected\");\n}"
   },
   "crates/ciphernode/p2p/src/fetcher.rs#L26": {
