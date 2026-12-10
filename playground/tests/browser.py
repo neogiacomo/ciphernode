@@ -65,24 +65,27 @@ class Playground(unittest.TestCase):
         self.page.goto(run_link(shared))
         expect(self.page).to_have_url(URL)
 
-    def test_navbar_keeps_playback_next_and_menu_in_reach(self):
+    def test_navbar_keeps_playback_and_menu_in_reach(self):
         bar = self.page.get_by_role("banner")
         menu = self.page.get_by_role("navigation", name="Playground menu")
+        clock = self.page.locator("#heads").get_by_role("timer", name="Virtual time")
         expect(self.page.get_by_role("contentinfo")).to_have_count(0)
+        expect(bar.get_by_role("button")).to_have_text(["Step", "Play", "Run E3", "Menu"])
+        expect(bar).not_to_contain_text("0 s", use_inner_text=True)
         for width in (1280, 320):
             with self.subTest(width=width):
                 self.page.set_viewport_size({"width": width, "height": 720})
-                for control in ("step", "play", "run-e3", "now", "next", "menu-button"):
+                for control in ("step", "play", "run-e3", "menu-button"):
                     expect(bar.locator(f"#{control}")).to_be_in_viewport(ratio=1)
                 bar.locator("#menu-button").click()
                 expect(menu).to_be_in_viewport(ratio=1)
                 self.assertGreaterEqual(menu.bounding_box()["y"], bar.bounding_box()["height"] - 1)
                 self.page.keyboard.press("Escape")
-                bar.locator("#next").click()
+                self.page.locator("#band .chip.next").click()
                 expect(self.page.locator(".action-bar")).to_contain_text("RequestE3")
-                expect(bar.locator("#now")).to_have_text("0")
+                expect(clock).to_have_text("0 s")
         bar.locator("#step").click()
-        expect(bar.locator("#now")).to_have_text("1")
+        expect(clock).to_have_text("1 s")
         play = bar.locator("#play")
         position = play.bounding_box()
         play.click()
@@ -95,12 +98,13 @@ class Playground(unittest.TestCase):
         moves = [{"op": "down", "operator": i} for i in (1, 2, 3)]
         self.replay_moves(moves + [{"op": "steps", "count": 1}])
         step = self.page.locator("#step")
-        expect(self.page.locator("#next")).to_contain_text("op 1")
+        self.page.locator("#tab-flight").click()
+        expect(self.page.locator(".action-bar")).to_contain_text("op 1")
         step.click()
         expect(self.page.locator("#toast")).to_contain_text("op 1")
         # Both clicks arrive before either queued command gets its reply.
         step.evaluate("(button) => { button.click(); button.click(); }")
-        expect(self.page.locator("#next")).to_contain_text("op 4")
+        expect(self.page.locator(".action-bar")).to_contain_text("op 4")
         expect(self.page.locator("#toast")).to_contain_text(
             re.compile(r"op 3 .*reader offline\. No entry was journaled")
         )
@@ -116,7 +120,7 @@ class Playground(unittest.TestCase):
         self.page.keyboard.press("Enter")
         expect(self.page.locator("#help")).to_be_hidden()
         expect(self.page.locator("#menu-button")).to_be_focused()
-        expect(self.page.locator("#next")).to_contain_text("RequestE3")
+        expect(self.page.locator("#band .chip.next")).to_contain_text("RequestE3")
         self.page.keyboard.press("?")
         self.page.keyboard.press("Tab")
         self.page.keyboard.press("Tab")
@@ -178,7 +182,7 @@ class Playground(unittest.TestCase):
         self.page.keyboard.press("Enter")
         expect(self.page.locator("#saved-list")).to_contain_text("Before the first delivery")
         expect(self.page.locator("#share #toast")).to_be_in_viewport(ratio=1)
-        expect(self.page.locator("#next")).to_contain_text("RequestE3")
+        expect(self.page.locator("#band .chip.next")).to_contain_text("RequestE3")
         self.page.keyboard.press("Escape")
         expect(self.page.locator("#share")).to_be_hidden()
         expect(self.page.locator("#menu-button")).to_be_focused()
@@ -192,7 +196,7 @@ class Playground(unittest.TestCase):
         duration.focus()
         # A playback delivery without moving keyboard focus to Step.
         self.page.locator("#step").dispatch_event("click")
-        expect(self.page.locator("#next")).to_contain_text("op 2")
+        expect(self.page.locator("#queue-next button")).to_contain_text("op 2")
         expect(duration).to_have_value("3600")
         expect(duration).to_be_focused()
         self.page.get_by_role("button", name="Delay by").click()

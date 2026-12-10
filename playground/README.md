@@ -42,8 +42,9 @@ request to its plaintext, stopping at the row where each phase happens. While He
 Tab stays in the dialog; Escape returns to Menu.
 
 - **Lanes.** From left to right: the chain, op 1, op 2, op 3, and so on. Each operator keeps
-  its column when the committee is finalized or you switch E3s. Time runs down. Each row shows
-  one event name. For example, select `Signed EncryptionKeyProof` in an operator's lane to see
+  its column when the committee is finalized or you switch E3s. The **Time** column shows the
+  current virtual time in seconds above the delivery times. Each row shows one event name.
+  For example, select `Signed EncryptionKeyProof` in an operator's lane to see
   how it received its signature and announced its encryption key.
 - **Headings.** Fold Selection, any of the eight steps of distributed key generation (DKG), or
   Decryption. Each heading starts at its first delivery. Steps overlap: if DKG 5 continues after
@@ -73,8 +74,8 @@ Tab stays in the dialog; Escape returns to Menu.
   The track follows it from its ticket through key generation to decryption. Click its name for **Journal & outbox**,
   including its next wake-up, or **Faults & settings**. **+ E3** in the chain's lane requests
   another E3; the page follows it once its request lands.
-- **The top bar.** **Step**, **Play/Pause**, **Run E3** and **Menu** sit beside the virtual clock.
-  Click **Next** to inspect the pending delivery without advancing time. If a chain reader is
+- **The top bar.** **Step** delivers one item, **Play/Pause** controls playback, and **Run E3**
+  runs the focused E3. **Menu** holds the scenarios and milestones. If a chain reader is
   offline, Step names the read it skipped. If Run E3 stops before every node has let go, the
   inspector stays where it was. When the run reaches its target, the E3 tab shows that request's
   result. With Follow on, the board scrolls to each delivery and the receiving node's card

@@ -24,16 +24,11 @@
         <strong>Cipher<span class="brand-node">node</span></strong
         ><span class="version">v2 · playground</span>
       </div>
-      <div id="deliver" role="group" aria-label="Playback">
-        <button id="step" class="btn btn-primary" type="button">Step</button>
-        <button id="play" class="btn" type="button" aria-pressed="false">Play</button>
-        <button id="run-e3" class="btn" type="button">Run E3</button>
-      </div>
-      <div class="masthead-end">
-        <div id="clock" class="run-status">
-          <span class="run-time" title="Virtual time in seconds"><span class="visually-hidden">Virtual time: </span><b id="now">0</b> s</span>
-          <span class="muted">Next:</span>
-          <button id="next" type="button" disabled>nothing queued</button>
+      <div class="masthead-actions">
+        <div id="deliver" role="group" aria-label="Playback">
+          <button id="step" class="btn btn-primary" type="button">Step</button>
+          <button id="play" class="btn" type="button" aria-pressed="false">Play</button>
+          <button id="run-e3" class="btn" type="button">Run E3</button>
         </div>
         <button id="menu-button" class="btn" type="button" popovertarget="menu">Menu</button>
       </div>
@@ -160,7 +155,7 @@
         <p>
           One encrypted computation is an <b>E3</b>. Operators take part through their nodes.
           Each column is a lane: the chain on the left, then the operators in number order
-          for the whole run. Time runs down.
+          for the whole run. The <b>Time</b> column shows the virtual clock above the delivery times.
           Select an event name for a short account of what happened. Open <b>Step details</b> for
           the input, the state at that moment and the effects. The triangle beside the name unfolds
           the work on the board. At <code>SharesMade</code> each proof has its own branch.
@@ -192,8 +187,8 @@
         <p>
           Lines join deliveries to their causes. A dashed line to the bottom ends at work still in
           the <b>Queue</b>. The band groups it by destination; the Queue tab lists it in delivery
-          order under <b>All queued deliveries</b>. Click <b>Next</b> in the top bar to inspect
-          the item Step will deliver. Open <b>Delivery details</b> for its source and controls.
+          order under <b>All queued deliveries</b>. Click the item marked <b>Next</b> in the band
+          to inspect it before stepping. Open <b>Delivery details</b> for its source and controls.
           In a scenario, expand the checklist in <b>Watch</b> for links to each observation and
           its book section. Click an operator’s name for its journal, outbox and fault controls.
           <b>+ E3</b> in the chain’s lane requests another E3.

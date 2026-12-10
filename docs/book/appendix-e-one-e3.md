@@ -32,8 +32,9 @@ follow the signing effect to the `Signed` input. To share the first C3a for op 3
 opens `SharesMade` with that proof unfolded. In **Watch**, expand **Scenario checklist** for
 links to the `SeedReady` and `SharesMade` rows.
 
-Beside **Step** in the top bar, **Next** opens the pending delivery in **Queue** without advancing
-time. Expand **All queued deliveries** for the rest in order.
+The board’s **Time** column shows the virtual clock. Click the item marked **Next** beneath its
+lane to inspect it in **Queue** without advancing time. Expand **All queued deliveries** for the
+rest in order.
 Folding a DKG step keeps the other rows in time order, including steps 5, 6 and 7 where the
 work overlaps.
 

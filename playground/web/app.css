@@ -117,13 +117,6 @@ input {
 [hidden] {
   display: none !important;
 }
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
 kbd {
   border: 1px solid;
   padding: 0 4px;
@@ -173,10 +166,16 @@ kbd {
   border-left: 1px solid;
   padding-left: 10px;
 }
+.masthead-actions {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--page-pad);
+}
 #deliver {
   display: flex;
   gap: 6px;
-  margin-left: auto;
 }
 #deliver .btn,
 #menu-button {
@@ -186,55 +185,6 @@ kbd {
 #play {
   min-width: 7ch;
   padding-inline: 6px;
-}
-/* Keep the time, next delivery and Menu together when the top bar wraps. */
-.masthead-end {
-  display: flex;
-  align-items: center;
-  flex: 1 1 340px;
-  gap: var(--page-pad);
-  min-width: 0;
-}
-.run-status {
-  display: flex;
-  align-items: baseline;
-  flex: 1;
-  gap: 6px;
-  min-width: 0;
-  font-size: 12px;
-}
-.run-time {
-  margin-right: 6px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-#next {
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-#next:enabled {
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-@media (max-width: 500px) {
-  .brand {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
-  }
-  .version {
-    border: 0;
-    padding: 0;
-    font-size: 11px;
-  }
-  #deliver .btn {
-    padding-inline: 6px;
-  }
 }
 .link {
   border: 0;
@@ -406,6 +356,18 @@ input[type="number"] {
   text-align: right;
   background: var(--paper);
   border-right: 1px solid var(--line);
+}
+.current-time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.work-status {
+  display: none;
+  font-size: 10px;
+}
+body.busy .work-status {
+  display: block;
 }
 .card {
   flex: none;
@@ -1896,20 +1858,6 @@ dialog.help > .toast {
 /* A command that takes a while: a long run, or a world with many operators. */
 body.busy {
   cursor: progress;
-}
-body.busy #next {
-  color: var(--ink);
-  animation: working 0.8s ease-in-out infinite alternate;
-}
-@keyframes working {
-  to {
-    opacity: 0.35;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  body.busy #next {
-    animation: none;
-  }
 }
 .tour-card {
   position: fixed;

@@ -298,7 +298,7 @@ function send(command, options = {}) {
 let busy = 0;
 let busyTimer = null;
 
-/// A command that takes a while says so where the next delivery is shown: a Small committee's
+/// A command that takes a while says so beside the board's clock: a Small committee's
 /// run to its key is thousands of steps.
 function working(on) {
   busy += on ? 1 : -1;
@@ -307,7 +307,6 @@ function working(on) {
     busyTimer = setTimeout(() => {
       document.body.classList.add("busy");
       renderControls();
-      $("next").textContent = "working…";
     }, 300);
   } else if (document.body.classList.contains("busy")) {
     document.body.classList.remove("busy");
@@ -1176,7 +1175,10 @@ function renderHeads() {
   const heads = $("heads");
   heads.style.width = `${view.width}px`;
   const corner = el("div", "corner");
-  corner.append(el("span", "eyebrow", "time"));
+  const now = el("div", "current-time", `${fmt(store.now)} s`);
+  now.setAttribute("role", "timer");
+  now.setAttribute("aria-label", "Virtual time");
+  corner.append(el("span", "eyebrow", "time"), now, el("small", "work-status", "Working…"));
   const selectedLane = store.byId.get(view.selected)?.lane;
   const operators = view.order
     .map((number) => store.operators.find((op) => op.number === number))
@@ -1559,15 +1561,7 @@ function renderControls() {
     view.playing = false;
   }
 
-  $("now").textContent = fmt(store.now);
-  const first = store.flights[0];
-  const next = $("next");
-  if (!waiting) {
-    // The screen is narrow: what and where, and when; the band and the tooltip say who sent it.
-    next.textContent = first ? nextDelivery(first) : "nothing queued";
-  }
-  next.disabled = !first || waiting;
-  next.title = first ? `${flightRoute(first)} · open this delivery in the queue` : "";
+  $("deliver").setAttribute("aria-busy", String(waiting));
   const unavailable = waiting ? "Working…" : idle ? "The delivery queue is empty." : null;
   const manual = view.playing ? "Playing: pause first." : unavailable;
   able($("step"), !manual, manual, "Deliver the first item in the queue (→ or N)");
@@ -2327,9 +2321,6 @@ function help(open) {
 
 function setUp() {
   $("step").addEventListener("click", step);
-  $("next").addEventListener("click", () => {
-    if (store.flights.length) showFlight(store.flights[0].id);
-  });
   $("play").addEventListener("click", play);
   $("run-e3").addEventListener("click", async () => {
     const e3 = runTarget();

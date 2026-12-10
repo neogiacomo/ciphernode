@@ -63,17 +63,10 @@ const DASHBOARD_TOUR = [
     ],
   },
   {
-    target: "#clock",
-    title: "The clock and next delivery",
-    text: [
-      "The top bar shows the virtual time and what Step will deliver next. Click that delivery to inspect it. The clock jumps to whatever is due, so an hour-long window can pass in one delivery.",
-    ],
-  },
-  {
     target: "#step",
     title: "Deliver one thing",
     text: [
-      "Step delivers the first item in the queue to the chain or to a node.",
+      "Step delivers the first item in the queue to the chain or to a node. The clock in the board’s Time column jumps to that item's due time, so an hour-long window can pass in one delivery.",
     ],
     wait: waitForStep,
     waiting: "Press Step to go on.",
