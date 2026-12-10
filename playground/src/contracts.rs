@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const RELEASE_DELAY: UnixSecs = 60;
 
 /// What the contracts keep for one E3.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Request {
     pub e3: E3Id,
     pub params: CryptoParams,
@@ -56,7 +56,7 @@ pub struct Request {
     pub terms: Terms,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Published {
     pub by: Address,
     /// The roster, for a key.

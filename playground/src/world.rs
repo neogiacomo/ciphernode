@@ -31,7 +31,8 @@ use e3_protocol::{
     dkg::DkgWork,
     node::{
         BlobFetch, ChainEvent, ChainFact, Classified, Effect, Eligibility, FetchFailed, Fetched,
-        Input, Job, JobDone, LogPosition, Node, Scope, Stage, Submission, Work, WorkResult,
+        Input, Job, JobDone, LogPosition, Node, PeerMessage, Scope, Stage, Submission, Work,
+        WorkResult,
     },
     testing::{address, e3, sign},
     BlobRef, E3Id, Machine, UnixSecs,
@@ -69,6 +70,18 @@ struct Item {
     what: What,
 }
 
+impl Item {
+    fn gossip_key(&self) -> Option<String> {
+        match self.what {
+            What::Input {
+                flight: Flight::Gossip(key),
+                ..
+            } => Some(key_name(key)),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 enum What {
     /// An input for operator `to`'s node.
@@ -97,7 +110,8 @@ struct Answer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Flight {
     Chain,
-    Gossip,
+    /// Copies of the same announcement trace back to the same Gossip effect.
+    Gossip(EffectKey),
     Job,
     Signature,
     Blobs {
@@ -109,6 +123,15 @@ enum Flight {
     Setting,
 }
 
+struct LostGossip {
+    lane: u64,
+    input: Label,
+    e3: E3Id,
+    part: Option<Part>,
+    key: EffectKey,
+    reason: &'static str,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Party {
     Operator(usize),
@@ -118,7 +141,7 @@ enum Party {
     Registry,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 enum Call {
     Operator(Submission),
     Request {
@@ -256,9 +279,8 @@ pub struct World {
     /// Each step's operator and place in its journal, by event.
     steps: BTreeMap<u64, (usize, usize)>,
     requested: u64,
-    /// Gossip the network lost in the step being applied: the lane, the message, its E3, the step
-    /// of the protocol it belongs to, and why.
-    lost: Vec<(u64, Label, E3Id, Option<Part>, &'static str)>,
+    /// Losses at send time, reported just after the step that sent them.
+    lost: Vec<LostGossip>,
     /// While the registry is set up at time 0.
     setting_up: bool,
     /// Every move since the setup, in order: the world's recipe.
@@ -271,6 +293,16 @@ pub struct World {
 
 fn key_name(key: EffectKey) -> String {
     format!("{}.{}", key.seq, key.index)
+}
+
+fn failed_fetch(message: &PeerMessage, attempt: u32) -> Input {
+    Input::FetchFailed(FetchFailed {
+        e3: message.e3,
+        sender: message.sender,
+        kind: message.body.kind(),
+        id: message.id(),
+        attempt,
+    })
 }
 
 /// The E3 an input is about, if any.
@@ -423,6 +455,7 @@ impl World {
             e3: None,
             cause: None,
             item: None,
+            gossip_key: None,
             sent: None,
             setup: true,
             part: None,
@@ -440,6 +473,9 @@ impl World {
                 link: None,
                 accepted: true,
                 reason: None,
+                call: None,
+                before_stage: None,
+                state: None,
                 facts,
             }),
         });
@@ -675,6 +711,7 @@ impl World {
                     e3: None,
                     cause: None,
                     item: None,
+                    gossip_key: None,
                     sent: None,
                     setup: false,
                     part: None,
@@ -700,6 +737,7 @@ impl World {
             false => {
                 let held = std::mem::take(&mut self.operators[to].held);
                 let count = held.len();
+                let cause = self.next_event(); // The writer's restart is recorded below.
                 for (key, submission) in held {
                     self.acknowledge(to, key);
                     let from = Party::Operator(to);
@@ -708,7 +746,7 @@ impl World {
                     self.send(
                         at,
                         NORMAL,
-                        None,
+                        Some(cause),
                         What::Tx {
                             from,
                             call: Box::new(call),
@@ -846,7 +884,7 @@ impl World {
                     What::Tick { .. } | What::CaughtUp { .. } => None,
                 };
                 let input = Label {
-                    kind: view.kind,
+                    kind: view.input_kind.unwrap_or(view.kind),
                     name: view.name,
                     from: view.from,
                     detail: view.detail,
@@ -861,6 +899,7 @@ impl World {
                     e3: view.e3,
                     cause: item.cause,
                     item: Some(item.id),
+                    gossip_key: item.gossip_key(),
                     sent: Some(item.sent),
                     setup: false,
                     part,
@@ -881,13 +920,7 @@ impl World {
                 let Input::Peer(message) = input.as_ref() else {
                     unreachable!("a blob fetch brings a peer's message");
                 };
-                let failed = Input::FetchFailed(FetchFailed {
-                    e3: message.e3,
-                    sender: message.sender,
-                    kind: message.body.kind(),
-                    id: message.id(),
-                    attempt: *attempt,
-                });
+                let failed = failed_fetch(message, *attempt);
                 if let What::Input { input, .. } = &mut item.what {
                     **input = failed;
                 }
@@ -947,6 +980,7 @@ impl World {
             e3: None,
             cause: None,
             item: None,
+            gossip_key: None,
             sent: None,
             setup: false,
             part: None,
@@ -992,6 +1026,39 @@ impl World {
         }
     }
 
+    /// The queue and the delivery use the network as it stands now. A split can heal, or the
+    /// peer serving the blobs can restart, before this item reaches the front.
+    fn unavailable_fetch(&self, to: usize, flight: Flight, input: &Input) -> Option<Input> {
+        let (Flight::Blobs { attempt }, Input::Peer(message)) = (flight, input) else {
+            return None;
+        };
+        let from = self
+            .operators
+            .iter()
+            .position(|op| op.address == message.sender)?;
+        (self.operators[from].engine.is_none() || !self.linked(from, to))
+            .then(|| failed_fetch(message, attempt))
+    }
+
+    fn gossip_loss(&self, to: usize, flight: Flight, input: &Input) -> Option<String> {
+        let (Flight::Gossip(_), Input::Announced(message)) = (flight, input) else {
+            return None;
+        };
+        if self.operators[to].engine.is_none() {
+            return Some("it was down".into());
+        }
+        let from = self
+            .operators
+            .iter()
+            .position(|op| op.address == message.sender)?;
+        (!self.linked(from, to)).then(|| {
+            format!(
+                "the network was split between op {} and op {} when it came",
+                self.operators[from].number, self.operators[to].number
+            )
+        })
+    }
+
     fn deliver(
         &mut self,
         to: usize,
@@ -1000,84 +1067,32 @@ impl World {
         flight: Flight,
         item: &Item,
     ) {
-        if self.operators[to].engine.is_none() {
-            // The reader reads the log again after a start, and the outbox runs again what an
-            // answer would have ended. A gossip message is lost.
-            if flight == Flight::Gossip {
-                let id = self.next_event();
-                let lane = self.operators[to].number;
-                self.push(Event {
-                    id,
-                    at: self.now,
-                    lane,
-                    e3: input_e3(&input).as_ref().map(e3_number),
-                    cause: item.cause,
-                    item: Some(item.id),
-                    sent: Some(item.sent),
-                    setup: false,
-                    part: view::input_part(&input),
-                    did: String::new(),
-                    summary: String::new(),
-                    body: Body::Lost {
-                        input: view::input(&input, &self.names),
-                        reason: "it was down".into(),
-                    },
-                });
-            }
+        if let Some(reason) = self.gossip_loss(to, flight, &input) {
+            self.push(Event {
+                id: self.next_event(),
+                at: self.now,
+                lane: self.operators[to].number,
+                e3: input_e3(&input).as_ref().map(e3_number),
+                cause: item.cause,
+                item: Some(item.id),
+                gossip_key: item.gossip_key(),
+                sent: Some(item.sent),
+                setup: false,
+                part: view::input_part(&input),
+                did: String::new(),
+                summary: String::new(),
+                body: Body::Lost {
+                    input: view::input(&input, &self.names),
+                    reason,
+                },
+            });
             return;
         }
-        // Gossip crosses the network's split as it stands when the message lands.
-        if let (Flight::Gossip, Input::Announced(message)) = (flight, &input) {
-            let from = self
-                .operators
-                .iter()
-                .position(|op| op.address == message.sender);
-            if let Some(from) = from.filter(|from| !self.linked(*from, to)) {
-                let id = self.next_event();
-                let lane = self.operators[to].number;
-                let reason = format!(
-                    "the network was split between op {} and op {lane} when it came",
-                    self.operators[from].number
-                );
-                self.push(Event {
-                    id,
-                    at: self.now,
-                    lane,
-                    e3: Some(e3_number(&message.e3)),
-                    cause: item.cause,
-                    item: Some(item.id),
-                    sent: Some(item.sent),
-                    setup: false,
-                    part: view::input_part(&input),
-                    did: String::new(),
-                    summary: String::new(),
-                    body: Body::Lost {
-                        input: view::input(&input, &self.names),
-                        reason,
-                    },
-                });
-                return;
-            }
+        if self.operators[to].engine.is_none() {
+            // Its reader catches up with the log after a restart.
+            return;
         }
-        // A peer that is down, or across the network's split, serves no blobs.
-        let unreachable = |message: &e3_protocol::node::PeerMessage| {
-            self.operators
-                .iter()
-                .position(|op| op.address == message.sender)
-                .is_some_and(|from| self.operators[from].engine.is_none() || !self.linked(from, to))
-        };
-        let input = match (flight, input) {
-            (Flight::Blobs { attempt }, Input::Peer(message)) if unreachable(&message) => {
-                Input::FetchFailed(FetchFailed {
-                    e3: message.e3,
-                    sender: message.sender,
-                    kind: message.body.kind(),
-                    id: message.id(),
-                    attempt,
-                })
-            }
-            (_, input) => input,
-        };
+        let input = self.unavailable_fetch(to, flight, &input).unwrap_or(input);
         let mut admission = None;
         if let Input::Announced(message) = &input {
             let node = self.operators[to].node().expect("up");
@@ -1091,6 +1106,7 @@ impl World {
                         e3: Some(e3_number(&message.e3)),
                         cause: item.cause,
                         item: Some(item.id),
+                        gossip_key: item.gossip_key(),
                         sent: Some(item.sent),
                         setup: self.setting_up,
                         part: view::input_part(&input),
@@ -1183,7 +1199,7 @@ impl World {
             .collect();
         let effects = views.split_off(split);
         let stopped = self.stop_ended(to);
-        self.schedule_tick(to, matches!(item.what, What::Tick { .. }));
+        self.schedule_tick(to, matches!(item.what, What::Tick { .. }), id);
         let operator = &self.operators[to];
         let lane = operator.number;
         let node = operator.node().expect("up");
@@ -1233,6 +1249,7 @@ impl World {
         let step = StepView {
             seq,
             input: label,
+            proofs: view::proof_outputs(input, &asked[split..], &self.names),
             log: match input {
                 Input::Chain(event) => Some(event.at),
                 _ => None,
@@ -1255,6 +1272,7 @@ impl World {
             e3: e3.as_ref().map(e3_number),
             cause: item.cause,
             item: Some(item.id),
+            gossip_key: item.gossip_key(),
             sent: Some(item.sent),
             setup: self.setting_up,
             part,
@@ -1267,23 +1285,24 @@ impl World {
 
     /// A row for each gossip message the network lost in the step `cause`, in its peer's lane.
     fn report_losses(&mut self, cause: u64) {
-        for (lane, input, e3, part, reason) in std::mem::take(&mut self.lost) {
+        for lost in std::mem::take(&mut self.lost) {
             let id = self.next_event();
             self.push(Event {
                 id,
                 at: self.now,
-                lane,
-                e3: Some(e3_number(&e3)),
+                lane: lost.lane,
+                e3: Some(e3_number(&lost.e3)),
                 cause: Some(cause),
                 item: None,
+                gossip_key: Some(key_name(lost.key)),
                 sent: Some(self.now),
                 setup: self.setting_up,
-                part,
+                part: lost.part,
                 did: String::new(),
                 summary: String::new(),
                 body: Body::Lost {
-                    input,
-                    reason: reason.into(),
+                    input: lost.input,
+                    reason: lost.reason.into(),
                 },
             });
         }
@@ -1358,25 +1377,25 @@ impl World {
                         continue;
                     }
                     let lane = self.operators[peer].number;
-                    if !self.linked(to, peer) {
-                        view.lost.push(lane);
-                        let lost = (
-                            lane,
-                            label.clone(),
-                            message.e3,
-                            part,
-                            "the network is split",
-                        );
-                        self.lost.push(lost);
-                        continue;
-                    }
-                    // Each end's link can lose it as well as the network.
                     let link = self.network.link(lane);
                     let kept = (1.0 - self.network.drop) * (1.0 - from.drop) * (1.0 - link.drop);
-                    if self.rng.random_bool(1.0 - kept) {
+                    let loss = if !self.linked(to, peer) {
+                        Some("the network is split")
+                    } else {
+                        self.rng
+                            .random_bool(1.0 - kept)
+                            .then_some("the network lost it")
+                    };
+                    if let Some(reason) = loss {
                         view.lost.push(lane);
-                        let lost = (lane, label.clone(), message.e3, part, "the network lost it");
-                        self.lost.push(lost);
+                        self.lost.push(LostGossip {
+                            lane,
+                            input: label.clone(),
+                            e3: message.e3,
+                            part,
+                            key,
+                            reason,
+                        });
                         continue;
                     }
                     let copies = 1 + u32::from(self.rng.random_bool(self.network.duplicate));
@@ -1387,7 +1406,7 @@ impl World {
                             to: peer,
                             input: Box::new(Input::Announced(message.clone())),
                             answers: None,
-                            flight: Flight::Gossip,
+                            flight: Flight::Gossip(key),
                         };
                         view.items.push(self.send(at, NORMAL, cause, what));
                     }
@@ -1520,7 +1539,7 @@ impl World {
     }
 
     /// The node's timer, set to the machine's next deadline.
-    fn schedule_tick(&mut self, to: usize, ticked: bool) {
+    fn schedule_tick(&mut self, to: usize, ticked: bool, cause: u64) {
         let next = self.operators[to].node().and_then(Machine::next_deadline);
         let old = self.operators[to].tick.take();
         let queued = old.filter(|slot| self.queue.remove(slot).is_some());
@@ -1537,7 +1556,7 @@ impl World {
             _ if ticked && deadline <= self.now => self.now + 1,
             _ => deadline,
         };
-        let slot = self.send_at(at, NORMAL, None, What::Tick { to });
+        let slot = self.send_at(at, NORMAL, Some(cause), What::Tick { to });
         self.operators[to].tick = Some(slot);
     }
 
@@ -1611,7 +1630,7 @@ impl World {
         // after the logs it reads at once, queued before this. A lagging reader sees the chain
         // `lag` seconds late, so the logs after that head come later, as reads like any other.
         self.send(self.now, NORMAL, Some(id), What::CaughtUp { to });
-        self.schedule_tick(to, false);
+        self.schedule_tick(to, false, id);
         self.push(Event {
             id,
             at: self.now,
@@ -1619,6 +1638,7 @@ impl World {
             e3: None,
             cause: None,
             item: None,
+            gossip_key: None,
             sent: None,
             setup: false,
             part: None,
@@ -1709,6 +1729,7 @@ impl World {
             e3: None,
             cause: item.cause,
             item: Some(item.id),
+            gossip_key: None,
             sent: Some(item.sent),
             setup: false,
             part: None,
@@ -1724,10 +1745,11 @@ impl World {
         let id = self.next_event();
         let now = self.now;
         let e3 = call.e3();
+        let before_stage = e3.and_then(|id| self.contracts.requests.get(&id).map(|r| r.stage));
         let part = Self::call_part(&call);
         let (name, detail) = self.call_label(&call);
         let title = self.call_title(from, &call);
-        let (link, outcome) = match call {
+        let (link, outcome) = match &call {
             Call::Operator(submission) => {
                 let Party::Operator(index) = from else {
                     unreachable!("operators send operator calls");
@@ -1740,9 +1762,9 @@ impl World {
                 (link, outcome)
             }
             Call::Request { e3, terms } => {
-                let fact = self.contracts.request(e3, terms, now);
+                let fact = self.contracts.request(*e3, *terms, now);
                 let from = Party::Randomness;
-                let call = Call::Seed { e3 };
+                let call = Call::Seed { e3: *e3 };
                 self.send(
                     now + terms.seed,
                     NORMAL,
@@ -1755,19 +1777,19 @@ impl World {
                 (None, Ok(vec![fact]))
             }
             Call::Seed { e3 } => {
-                let offset = U256::from(e3_number(&e3) - 1);
+                let offset = U256::from(e3_number(e3) - 1);
                 let seed = U256::from(self.setup.seed) + offset;
-                (None, self.contracts.seed(e3, seed).map(|fact| vec![fact]))
+                (None, self.contracts.seed(*e3, seed).map(|fact| vec![fact]))
             }
             Call::Ciphertext { e3, blob } => {
-                let outcome = self.contracts.ciphertext(e3, blob, now);
+                let outcome = self.contracts.ciphertext(*e3, *blob, now);
                 (None, outcome.map(|fact| vec![fact]))
             }
-            Call::Release { e3 } => (None, self.contracts.release(e3).map(|fact| vec![fact])),
+            Call::Release { e3 } => (None, self.contracts.release(*e3).map(|fact| vec![fact])),
             Call::Registry { operator, fact } => {
-                if let Ok(index) = self.index(operator) {
+                if let Ok(index) = self.index(*operator) {
                     let op = &mut self.operators[index];
-                    match &fact {
+                    match fact {
                         ChainFact::TicketBalance { balance, .. } => {
                             op.tickets = u64::try_from(*balance).unwrap_or(u64::MAX);
                         }
@@ -1775,7 +1797,7 @@ impl World {
                         _ => {}
                     }
                 }
-                (None, Ok(vec![fact]))
+                (None, Ok(vec![fact.clone()]))
             }
         };
         let (accepted, reason, facts) = match outcome {
@@ -1844,6 +1866,7 @@ impl World {
             e3: e3.as_ref().map(e3_number),
             cause: item.cause,
             item: Some(item.id),
+            gossip_key: None,
             sent: Some(item.sent),
             setup: false,
             part,
@@ -1857,6 +1880,9 @@ impl World {
                 link,
                 accepted,
                 reason,
+                call: Some(Box::new(call)),
+                before_stage,
+                state: e3.and_then(|id| self.contracts.requests.get(&id).cloned().map(Box::new)),
                 facts: views,
             }),
         });
@@ -1932,9 +1958,11 @@ impl World {
             })
             .collect();
         let log = event.at;
+        let value = event.fact.clone();
         self.log.push(event);
         FactView {
             log,
+            value,
             name,
             detail,
             phrase,

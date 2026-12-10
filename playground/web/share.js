@@ -130,7 +130,7 @@ function defaultName() {
 async function openShare() {
   // The dialog shows one moment of the run: Play stops there.
   stopPlaying();
-  closeMenus();
+  closeMenu();
   closePopover();
   closeSettings();
   help(false);
@@ -150,7 +150,9 @@ async function openShare() {
 
 function closeShare() {
   disarmClear();
+  const hadFocus = $("share").contains(document.activeElement);
   $("share").hidden = true;
+  if (hadFocus) $("menu-button").focus();
 }
 
 async function copyLink() {
@@ -300,7 +302,6 @@ async function loadShared(shared, what = "A shared run") {
   closeShare();
   if (tourActive()) endTour();
   stopPlaying();
-  $("invite").hidden = true;
   const reply = await send({ op: "replay", recipe });
   if (!reply?.ok) return reply;
   const { focus, selected, scenario } = shared.view ?? {};
