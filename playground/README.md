@@ -73,12 +73,13 @@ Tab stays in the dialog; Escape returns to Menu.
   The track follows it from its ticket through key generation to decryption. Click its name for **Journal & outbox**,
   including its next wake-up, or **Faults & settings**. **+ E3** in the chain's lane requests
   another E3; the page follows it once its request lands.
-- **The footer.** **Step**, **Play** and **Run E3** sit beside the virtual time. Click **Next**
-  to inspect the exact delivery before stepping. If a chain reader is offline, Step names the
-  read it skipped. If Run E3 stops before every node has let go, the inspector stays where it
-  was. When the run reaches its target, the E3 tab shows that request's result. With Follow on,
-  the board scrolls to each delivery and the receiving node's card flashes. **Menu → Start over**
-  restarts the same world from time 0; after the run is underway, it asks for a second click.
+- **The top bar.** **Step**, **Play/Pause**, **Run E3** and **Menu** sit beside the virtual clock.
+  Click **Next** to inspect the pending delivery without advancing time. If a chain reader is
+  offline, Step names the read it skipped. If Run E3 stops before every node has let go, the
+  inspector stays where it was. When the run reaches its target, the E3 tab shows that request's
+  result. With Follow on, the board scrolls to each delivery and the receiving node's card
+  flashes. **Menu → Start over** restarts the same world from time 0; after the run is underway,
+  it asks for a second click.
 - **The inspector.** **Step** shows what happened. `SeedReady` shows the seed and ticket deadline
   directly. **Step details** opens the input, the historical state and the effects. Open **Input
   fields** or **Effect fields** for the recorded values. Fields stay open as the selected entry's

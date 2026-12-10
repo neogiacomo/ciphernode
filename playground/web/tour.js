@@ -64,9 +64,9 @@ const DASHBOARD_TOUR = [
   },
   {
     target: "#clock",
-    title: "The console",
+    title: "The clock and next delivery",
     text: [
-      "The footer shows the virtual time and what Step will deliver next. Click that delivery to inspect it. The clock jumps to whatever is due, so an hour-long window can pass in one delivery.",
+      "The top bar shows the virtual time and what Step will deliver next. Click that delivery to inspect it. The clock jumps to whatever is due, so an hour-long window can pass in one delivery.",
     ],
   },
   {
@@ -362,7 +362,7 @@ function resolveTarget(target) {
 }
 
 /// A step whose commands the world refused: the tour stays, says so, and offers to try again.
-function stuckTourStep(why = "The world did not get there: the message below says why.") {
+function stuckTourStep(why = "The world did not get there: the message under the top bar says why.") {
   $("tour-text").replaceChildren(p(`${why} Try again, or end the tour.`, "waiting"));
   $("tour-next").textContent = "Try again";
   $("tour-next").disabled = false;

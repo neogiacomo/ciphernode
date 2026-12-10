@@ -19,12 +19,24 @@
     <script defer src="share.js"></script>
   </head>
   <body>
-    <header class="masthead">
+    <header id="masthead" class="masthead">
       <div class="brand">
         <strong>Cipher<span class="brand-node">node</span></strong
         ><span class="version">v2 · playground</span>
       </div>
-      <button id="menu-button" class="btn" type="button" popovertarget="menu">Menu</button>
+      <div id="deliver" role="group" aria-label="Playback">
+        <button id="step" class="btn btn-primary" type="button">Step</button>
+        <button id="play" class="btn" type="button" aria-pressed="false">Play</button>
+        <button id="run-e3" class="btn" type="button">Run E3</button>
+      </div>
+      <div class="masthead-end">
+        <div id="clock" class="run-status">
+          <span class="run-time" title="Virtual time in seconds"><span class="visually-hidden">Virtual time: </span><b id="now">0</b> s</span>
+          <span class="muted">Next:</span>
+          <button id="next" type="button" disabled>nothing queued</button>
+        </div>
+        <button id="menu-button" class="btn" type="button" popovertarget="menu">Menu</button>
+      </div>
       <nav id="menu" class="menu-panel" popover aria-label="Playground menu">
         <details name="menu-section">
           <summary class="menu-item">Scenarios</summary>
@@ -54,6 +66,7 @@
         <button id="help-button" class="menu-item" type="button" aria-haspopup="dialog" aria-controls="help">Help &amp; tour</button>
         <a class="menu-item" href="../explorer/#book/readme" target="_blank" rel="noopener">Read the book ↗</a>
       </nav>
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     </header>
 
     <main class="main">
@@ -81,21 +94,6 @@
         <div id="panel" class="panel" role="tabpanel"></div>
       </aside>
     </main>
-
-    <footer id="console" class="console" aria-label="Run controls">
-      <div id="deliver" role="group" aria-label="Playback">
-        <button id="step" class="btn btn-primary" type="button">Step</button>
-        <button id="play" class="btn" type="button" aria-pressed="false">Play</button>
-        <button id="run-e3" class="btn" type="button">Run E3</button>
-      </div>
-      <div id="clock" class="run-status">
-        <span class="run-time" title="Virtual time in seconds"><span class="visually-hidden">Virtual time: </span><b id="now">0</b> s</span>
-        <span class="muted">Next:</span>
-        <button id="next" type="button" disabled>nothing queued</button>
-      </div>
-
-      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-    </footer>
 
     <aside id="settings" class="drawer" aria-label="Settings" hidden>
       <header class="drawer-head">
@@ -194,8 +192,8 @@
         <p>
           Lines join deliveries to their causes. A dashed line to the bottom ends at work still in
           the <b>Queue</b>. The band groups it by destination; the Queue tab lists it in delivery
-          order under <b>All queued deliveries</b>. The console’s <b>next</b> link opens the item
-          Step will deliver. Open <b>Delivery details</b> for its source and controls.
+          order under <b>All queued deliveries</b>. Click <b>Next</b> in the top bar to inspect
+          the item Step will deliver. Open <b>Delivery details</b> for its source and controls.
           In a scenario, expand the checklist in <b>Watch</b> for links to each observation and
           its book section. Click an operator’s name for its journal, outbox and fault controls.
           <b>+ E3</b> in the chain’s lane requests another E3.

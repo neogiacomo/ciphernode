@@ -269,7 +269,7 @@ function goto(id, text) {
 let toastTimer = null;
 function toast(text, error = false) {
   const node = $("toast");
-  const host = $("share").open ? $("share") : $("console");
+  const host = $("share").open ? $("share") : $("masthead");
   if (node.parentElement !== host) host.append(node);
   node.textContent = text;
   node.classList.toggle("error", error);
@@ -315,7 +315,7 @@ function working(on) {
   }
 }
 
-/// A command has been running long enough to say so: the console waits for it.
+/// A command has been running long enough to say so: playback waits for it.
 function blocked() {
   return document.body.classList.contains("busy");
 }
@@ -2341,12 +2341,17 @@ function setUp() {
   $("restart").addEventListener("click", startOver);
   view.speed = prefs.view.speed ?? 2;
   $("focus").addEventListener("change", (event) => focusOn(Number(event.target.value)));
-  $("menu").addEventListener("beforetoggle", (event) => {
+  // The menu is a viewport popover; place it below however many lines the top bar needs.
+  const menu = $("menu");
+  new ResizeObserver(([entry]) => {
+    menu.style.setProperty("--masthead-height", `${entry.borderBoxSize[0].blockSize}px`);
+  }).observe($("masthead"));
+  menu.addEventListener("beforetoggle", (event) => {
     if (event.newState !== "closed") return;
-    for (const group of $("menu").querySelectorAll("details[open]")) group.open = false;
+    for (const group of menu.querySelectorAll("details[open]")) group.open = false;
     if ($("restart").classList.contains("armed")) disarm();
   });
-  $("menu").querySelector("a").addEventListener("click", closeMenu);
+  menu.querySelector("a").addEventListener("click", closeMenu);
   for (const button of document.querySelectorAll("[data-run]")) {
     button.addEventListener("click", () => {
       closeMenu();

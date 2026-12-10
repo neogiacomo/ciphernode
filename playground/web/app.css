@@ -144,11 +144,14 @@ kbd {
 /* ---- Masthead and controls ---- */
 
 .masthead {
+  position: relative;
   display: flex;
+  flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  flex: 0 0 var(--masthead-height);
-  padding: 0 var(--page-pad);
+  gap: 4px var(--page-pad);
+  min-height: var(--masthead-height);
+  padding: 5px var(--page-pad);
   border-bottom: 3px solid var(--mint);
 }
 .brand {
@@ -169,6 +172,69 @@ kbd {
   font-size: 12px;
   border-left: 1px solid;
   padding-left: 10px;
+}
+#deliver {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+#deliver .btn,
+#menu-button {
+  min-height: 32px;
+}
+/* Switching to Pause keeps the button under the pointer, even on a wrapped bar. */
+#play {
+  min-width: 7ch;
+  padding-inline: 6px;
+}
+/* Keep the time, next delivery and Menu together when the top bar wraps. */
+.masthead-end {
+  display: flex;
+  align-items: center;
+  flex: 1 1 340px;
+  gap: var(--page-pad);
+  min-width: 0;
+}
+.run-status {
+  display: flex;
+  align-items: baseline;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+.run-time {
+  margin-right: 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+#next {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#next:enabled {
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media (max-width: 500px) {
+  .brand {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .version {
+    border: 0;
+    padding: 0;
+    font-size: 11px;
+  }
+  #deliver .btn {
+    padding-inline: 6px;
+  }
 }
 .link {
   border: 0;
@@ -1327,8 +1393,9 @@ input[type="number"] {
   pointer-events: none;
   position: absolute;
   left: 50%;
-  bottom: calc(100% + 12px);
+  top: calc(100% + 12px);
   z-index: 50;
+  width: max-content;
   max-width: min(640px, 90vw);
   padding: 8px 14px;
   font-size: 13px;
@@ -1364,6 +1431,7 @@ dialog.help::backdrop {
   background: transparent;
 }
 dialog.help > .toast {
+  top: auto;
   bottom: 12px;
 }
 .help-inner {
@@ -1894,54 +1962,6 @@ body.busy #next {
 .card-action:hover {
   color: var(--on-mint);
   background: var(--mint);
-}
-
-/* ---- The console: what drives the world, docked below the lanes ---- */
-
-.console {
-  position: relative;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 20px;
-  padding: 7px var(--page-pad);
-  border-top: 1px solid var(--ink);
-  background: var(--tint);
-}
-#deliver {
-  display: flex;
-  gap: 6px;
-}
-#deliver .btn,
-#menu-button {
-  min-height: 32px;
-}
-.run-status {
-  display: flex;
-  align-items: baseline;
-  flex: 1 1 260px;
-  gap: 6px;
-  min-width: 0;
-  font-size: 12px;
-}
-.run-time {
-  margin-right: 6px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-#next {
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-#next:enabled {
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 
 /* ---- A node's card, at the head of its lane ---- */
