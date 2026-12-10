@@ -13,6 +13,17 @@ from playwright.sync_api import expect, sync_playwright
 URL = os.environ.get("PLAYGROUND_URL", "http://127.0.0.1:8000/playground/")
 
 
+def unpack_link(link):
+    packed = link.split("#run=1.")[1]
+    return json.loads(zlib.decompress(base64.urlsafe_b64decode(packed + "==="), -15))
+
+
+def run_link(shared):
+    compressor = zlib.compressobj(wbits=-15)
+    payload = compressor.compress(json.dumps(shared).encode()) + compressor.flush()
+    return URL + "#run=1." + base64.urlsafe_b64encode(payload).decode().rstrip("=")
+
+
 class Playground(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -47,6 +58,74 @@ class Playground(unittest.TestCase):
         expect(link).to_have_value(re.compile(r"#run=1\."))
         # A native link names the default port. Open it on this test server.
         return URL + "#" + link.input_value().split("#", 1)[1]
+
+    def replay_moves(self, moves):
+        shared = unpack_link(self.share_link())
+        shared["recipe"]["moves"] = moves
+        self.page.goto(run_link(shared))
+        expect(self.page).to_have_url(URL)
+
+    def test_quick_steps_report_the_offline_reader_each_one_reached(self):
+        moves = [{"op": "down", "operator": i} for i in (1, 2, 3)]
+        self.replay_moves(moves + [{"op": "steps", "count": 1}])
+        step = self.page.locator("#step")
+        expect(self.page.locator("#next")).to_contain_text("op 1")
+        step.click()
+        expect(self.page.locator("#toast")).to_contain_text("op 1")
+        # Both clicks arrive before either queued command gets its reply.
+        step.evaluate("(button) => { button.click(); button.click(); }")
+        expect(self.page.locator("#next")).to_contain_text("op 4")
+        expect(self.page.locator("#toast")).to_contain_text(
+            re.compile(r"op 3 .*reader offline\. No entry was journaled")
+        )
+
+    def test_help_keeps_focus_off_playback_and_returns_to_menu(self):
+        self.menu("Help & tour")
+        tour = self.page.locator("#help-tour")
+        expect(tour).to_be_focused()
+        self.page.keyboard.press("Shift+Tab")
+        expect(self.page.locator("#help-close")).to_be_focused()
+        self.page.keyboard.press("ArrowRight")
+        self.page.keyboard.press("Enter")
+        expect(self.page.locator("#help")).to_be_hidden()
+        expect(self.page.locator("#menu-button")).to_be_focused()
+        expect(self.page.locator("#next")).to_contain_text("RequestE3")
+        self.page.keyboard.press("?")
+        self.page.keyboard.press("Tab")
+        self.page.keyboard.press("Tab")
+        expect(tour).to_be_focused()
+        self.page.keyboard.press("Escape")
+        expect(self.page.locator("#menu-button")).to_be_focused()
+
+    def test_run_e3_that_stops_short_keeps_the_inspected_step(self):
+        self.replay_moves([{"op": "down", "operator": 2}, {"op": "steps", "count": 1}])
+        self.page.get_by_role("button", name="RequestE3 · the chain at 1 s", exact=True).click()
+        self.page.locator("#run-e3").click()
+        expect(self.page.locator("#toast")).to_contain_text("without getting there")
+        expect(self.page.locator("#panel h2")).to_have_text("RequestE3")
+        expect(self.page.locator("#tab-step")).to_have_attribute("aria-selected", "true")
+
+    def test_run_e3_shows_its_own_result_after_replaying_two_queued_requests(self):
+        self.replay_moves([{"op": "request", "terms": {}}])
+        expect(self.page.locator("#run-e3")).to_have_attribute("title", re.compile("Run E3 1 "))
+        self.finish_e3()
+        expect(self.page.get_by_label("Focused E3")).to_have_value("1")
+        expect(self.page.locator("#panel h2")).to_contain_text("E3 1")
+
+    def test_more_deliveries_focuses_the_first_added_row_even_on_the_last_page(self):
+        self.replay_moves([{"op": "request", "terms": {}}] * 204)
+        self.page.locator("#tab-flight").click()
+        self.page.locator("#panel summary").filter(has_text="All queued deliveries").click()
+        rows = self.page.locator("#queue-list .flight-row")
+        more = self.page.get_by_role("button", name="Show more deliveries")
+        expect(rows).to_have_count(100)
+        for before, after in ((100, 200), (200, 205)):
+            more.press("Enter")
+            expect(rows).to_have_count(after)
+            expect(rows.nth(before)).to_be_focused()
+        expect(more).to_have_count(0)
+        self.page.keyboard.press("Enter")
+        expect(self.page.locator(".action-bar")).to_contain_text("E3 201")
 
     def test_next_fact_is_unavailable_for_the_finished_e3(self):
         self.finish_e3()
@@ -116,16 +195,13 @@ class Playground(unittest.TestCase):
         self.finish_e3()
         self.page.get_by_role("button", name="SharesMade · op 4 at 107 s", exact=True).click()
         link = self.share_link()
-        packed = link.split("#run=1.")[1]
-        shared = json.loads(zlib.decompress(base64.urlsafe_b64decode(packed + "==="), -15))
+        shared = unpack_link(link)
         self.assertNotIn("proof", shared["view"])
         for proof in (None, -1, 15, "0"):
             with self.subTest(proof=proof):
                 if proof is not None:
                     shared["view"]["proof"] = proof
-                    compressor = zlib.compressobj(wbits=-15)
-                    payload = compressor.compress(json.dumps(shared).encode()) + compressor.flush()
-                    link = URL + "#run=1." + base64.urlsafe_b64encode(payload).decode().rstrip("=")
+                    link = run_link(shared)
                 self.page.goto(link)
                 expect(self.page).to_have_url(URL)
                 expect(self.page.locator("#panel h2")).to_have_text("SharesMade")

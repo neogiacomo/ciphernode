@@ -18,6 +18,7 @@ mod report;
 
 use recipe::MAX_STEPS;
 pub use recipe::{Move, Recipe, VERSION};
+pub(crate) use report::FlightView;
 pub use report::{Body, Event, TxView};
 
 use crate::{

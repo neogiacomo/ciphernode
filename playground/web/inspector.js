@@ -985,8 +985,10 @@ function flightList(picked) {
     const more = el("button", "btn", "Show more deliveries");
     more.type = "button";
     more.addEventListener("click", () => {
+      const firstAdded = view.queueLimit;
       view.queueLimit += 100;
       renderPanel();
+      $("queue-list").querySelectorAll(".flight-row")[firstAdded].focus();
     });
     nodes.push(more);
   }

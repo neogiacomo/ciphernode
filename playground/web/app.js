@@ -347,6 +347,10 @@ async function deliver(command, { animate = false, quiet = false, run = store.ru
     return null;
   }
   if (!reply.ok) failures += 1;
+  // A debug server can still be running the previous binary while serving this page's new JS.
+  if (command.op === "step" && command.count === 1 && reply.ran?.steps === 1) {
+    reply.stepped ??= store.flights[0];
+  }
   if (reply.state) absorb(reply.state, animate);
   if (!reply.ok && !quiet) toast(reply.error ?? "That did not work.", true);
   return reply;
@@ -1626,14 +1630,15 @@ async function play() {
 
 async function step() {
   if (store.next === null || view.playing || blocked()) return null;
-  const first = store.flights[0];
   const reply = await send({ op: "step", count: 1 }, { animate: true });
-  const delivered = reply?.state?.events.findLast((event) => event.item != null);
-  if (reply?.ok && delivered && view.tab === "step") {
-    select(delivered.id);
-    if (prefs.view.track) bringIntoView(delivered.id);
-  } else if (reply?.ok && reply.ran?.steps && !delivered && first?.unavailable) {
-    toast(`${nextDelivery(first)}. No entry was journaled.`);
+  const item = reply?.stepped;
+  if (!item) return reply;
+  const id = store.consumer.get(item.id);
+  if (id !== undefined && view.tab === "step") {
+    select(id);
+    if (prefs.view.track) bringIntoView(id);
+  } else if (id === undefined && item.unavailable) {
+    toast(`${nextDelivery(item)}. No entry was journaled.`);
   }
   return reply;
 }
@@ -1709,6 +1714,26 @@ async function runTo(spec, e3 = runTarget()) {
 
 function closeMenu() {
   $("menu").hidePopover();
+}
+
+/// Tab stays in the dialog, and the board and tour do not act on its keystrokes.
+function setUpDialog(dialog, first, last, close) {
+  last.addEventListener("click", close);
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) close();
+  });
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    close();
+  });
+  dialog.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.target === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+  });
 }
 
 /// A tablist's arrow keys, Home and End move along its tabs that can be chosen, and choose the one
@@ -2288,11 +2313,16 @@ function focusOn(e3) {
 // ---- Wiring the page ----------------------------------------------------------------------
 
 function help(open) {
-  if (open) closeMenu();
-  const hadFocus = $("help").contains(document.activeElement);
-  $("help").hidden = !open;
-  if (open) $("help-tour").focus();
-  else if (hadFocus) $("menu-button").focus();
+  const dialog = $("help");
+  if (dialog.open === open) return;
+  if (open) {
+    closeMenu();
+    dialog.showModal();
+    $("help-tour").focus();
+  } else {
+    dialog.close();
+    $("menu-button").focus();
+  }
 }
 
 function setUp() {
@@ -2303,8 +2333,10 @@ function setUp() {
   $("play").addEventListener("click", play);
   $("run-e3").addEventListener("click", async () => {
     const e3 = runTarget();
+    // A replay can start with several requests in flight. Follow the one this click runs.
+    if (queuedRequest(e3)) view.awaiting = e3;
     const reply = await runTo("ended", e3);
-    if (reply?.ok && view.focus === e3) showTab("e3");
+    if (reply?.ok && reply.ran?.reached && view.focus === e3) showTab("e3");
   });
   $("restart").addEventListener("click", startOver);
   view.speed = prefs.view.speed ?? 2;
@@ -2330,10 +2362,7 @@ function setUp() {
   tablistKeys($("tabs"), showTab);
   $("legend").append(...legendList().childNodes);
   $("help-button").addEventListener("click", () => help(true));
-  $("help-close").addEventListener("click", () => help(false));
-  $("help").addEventListener("click", (event) => {
-    if (event.target === $("help")) help(false);
-  });
+  setUpDialog($("help"), $("help-tour"), $("help-close"), () => help(false));
   const board = $("board");
   board.addEventListener("scroll", () => {
     view.follow = board.scrollHeight - board.scrollTop - board.clientHeight < 60;
@@ -2353,12 +2382,7 @@ function setUp() {
     }, 120);
   });
   document.addEventListener("keydown", (event) => {
-    // Let the menu handle its own keys and Escape. The share dialog also holds the run still.
-    if ($("menu").matches(":popover-open") || $("share").open) return;
-    if (!$("help").hidden) {
-      if (event.key === "Escape") help(false);
-      return;
-    }
+    if ($("menu").matches(":popover-open") || $("help").open || $("share").open) return;
     if (!$("settings").hidden && event.key === "Escape") return closeSettings();
     if (event.target.closest("input, select, textarea") || event.metaKey || event.ctrlKey) return;
     if (event.altKey || tourActive()) return;

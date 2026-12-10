@@ -1467,6 +1467,29 @@ fn with_all_writers_down_only_outstanding_calls_can_log_a_fact() {
 }
 
 #[test]
+fn a_step_reports_its_own_queue_item_even_when_its_reader_is_down() {
+    let mut world = world(Setup::default());
+    world.make(Move::Down { operator: 1 }).unwrap();
+    // Another tab landed the request. This page still needs those events with its reply.
+    until(&mut world, Until::Steps { count: 1 });
+    let id = world.state(0).flights[0].id;
+    let answer = crate::api::answer(
+        &mut world,
+        "POST",
+        "/api/command",
+        "",
+        br#"{"since":0,"run":1,"command":{"op":"step","count":1}}"#,
+    );
+    let reply: serde_json::Value = serde_json::from_slice(&answer.body).unwrap();
+    assert_eq!(reply["ran"]["steps"], 1);
+    assert_eq!(reply["stepped"]["id"], id);
+    assert_eq!(reply["stepped"]["unavailable"], "reader offline");
+    let events = reply["state"]["events"].as_array().unwrap();
+    assert!(events.iter().any(|e| e["name"] == "RequestE3"));
+    assert!(!events.iter().any(|e| e["item"].as_u64() == Some(id)));
+}
+
+#[test]
 fn a_stage_wait_stops_on_failure_but_settlement_and_release_are_still_facts() {
     let mut world = world(Setup {
         terms: Terms {

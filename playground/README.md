@@ -38,7 +38,8 @@ that `rust-toolchain.toml` installs. Install `wasm-pack` first, the version CI u
 ## What you see
 
 **Menu → Help & tour → Take the tour** walks through the page, then follows one E3 from its
-request to its plaintext, stopping at the row where each phase happens.
+request to its plaintext, stopping at the row where each phase happens. While Help is open,
+Tab stays in the dialog; Escape returns to Menu.
 
 - **Lanes.** From left to right: the chain, op 1, op 2, op 3, and so on. Each operator keeps
   its column when the committee is finalized or you switch E3s. Time runs down. Each row shows
@@ -60,8 +61,9 @@ request to its plaintext, stopping at the row where each phase happens.
 - **Queue.** The band under each lane shows its next two scheduled items. **Next** marks the
   first across all lanes: pressing Step advances to its due time and delivers it. Click an item
   for its source, destination and due time. Expand **Delivery details** for its controls or
-  **All queued deliveries** for the full list in time order. The available
-  actions depend on the item: for example, **Make due now** changes its place in the queue,
+  **All queued deliveries** for the full list in time order. **Show more deliveries** moves
+  keyboard focus to the first newly shown item. The available actions depend on the item:
+  for example, **Make due now** changes its place in the queue,
   **Delay by** moves it later and **Fail the fetch** changes a blob fetch into a failed fetch.
   A fetch from a peer that is down or cut off shows `FetchFailed`. If the peer becomes reachable
   before delivery, the queue updates. While other items land, the selected item's controls keep
@@ -72,9 +74,11 @@ request to its plaintext, stopping at the row where each phase happens.
   including its next wake-up, or **Faults & settings**. **+ E3** in the chain's lane requests
   another E3; the page follows it once its request lands.
 - **The footer.** **Step**, **Play** and **Run E3** sit beside the virtual time. Click **Next**
-  to inspect the exact delivery before stepping. With Follow on, the board scrolls to each
-  delivery and the receiving node's card flashes. **Menu → Start over** restarts the same world
-  from time 0; after the run is underway, it asks for a second click.
+  to inspect the exact delivery before stepping. If a chain reader is offline, Step names the
+  read it skipped. If Run E3 stops before every node has let go, the inspector stays where it
+  was. When the run reaches its target, the E3 tab shows that request's result. With Follow on,
+  the board scrolls to each delivery and the receiving node's card flashes. **Menu → Start over**
+  restarts the same world from time 0; after the run is underway, it asks for a second click.
 - **The inspector.** **Step** shows what happened. `SeedReady` shows the seed and ticket deadline
   directly. **Step details** opens the input, the historical state and the effects. Open **Input
   fields** or **Effect fields** for the recorded values. Fields stay open as the selected entry's

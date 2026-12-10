@@ -524,6 +524,8 @@ In the playground:
 - [Crash the aggregator in the middle of the DKG](https://theinterfold.github.io/ciphernode/playground/#scenario/aggregator-crash):
   a member crashes while it deals its shares. It replays its journal, catches up with the chain, and
   runs its outbox again.
+- If you take an operator down, **Step** names each chain read that comes due while it is offline.
+  There is no journal entry for that read until the operator starts again and catches up.
 
 In the tests, where each name states its rule:
 

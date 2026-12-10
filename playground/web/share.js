@@ -377,24 +377,7 @@ async function openSharedLink() {
 
 function setUpShare() {
   $("share-button").addEventListener("click", openShare);
-  $("share-close").addEventListener("click", closeShare);
-  $("share").addEventListener("click", (event) => {
-    if (event.target === $("share")) closeShare();
-  });
-  $("share").addEventListener("cancel", (event) => {
-    event.preventDefault();
-    closeShare();
-  });
-  $("share").addEventListener("keydown", (event) => {
-    event.stopPropagation(); // The board and tour both have document-wide shortcuts.
-    if (event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey) return;
-    const first = $("save-name");
-    const last = $("share-close");
-    if (event.target === (event.shiftKey ? first : last)) {
-      event.preventDefault();
-      (event.shiftKey ? last : first).focus();
-    }
-  });
+  setUpDialog($("share"), $("save-name"), $("share-close"), closeShare);
   $("save-run").addEventListener("click", saveRun);
   $("save-name").addEventListener("keydown", (event) => {
     if (event.key === "Enter") $("save-run").click();

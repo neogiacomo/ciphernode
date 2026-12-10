@@ -323,6 +323,12 @@ pub struct Inspection<'a> {
 }
 
 impl World {
+    pub(crate) fn next_flight(&self) -> Option<FlightView> {
+        self.queue
+            .first_key_value()
+            .map(|(slot, item)| self.flight(slot, item))
+    }
+
     pub fn state(&self, since: u64) -> State<'_> {
         let since = usize::try_from(since).unwrap_or(usize::MAX);
         State {
