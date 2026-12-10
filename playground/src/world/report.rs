@@ -283,6 +283,8 @@ pub struct RequestView {
     pub holders: Vec<u64>,
     /// Every node has let the E3 go, for good, as `Until::Ended` waits for.
     pub ended: bool,
+    /// Whether a run to the next chain fact still has a possible target.
+    pub can_log_fact: bool,
 }
 
 #[derive(Serialize)]
@@ -547,6 +549,7 @@ impl World {
                     terms: request.terms,
                     holders: self.holders(&request.e3),
                     ended: self.ended(&request.e3),
+                    can_log_fact: self.can_log_fact(request),
                 }
             })
             .collect()

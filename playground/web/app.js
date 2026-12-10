@@ -178,6 +178,7 @@ const view = {
   /// An E3 requested from the page and not on chain yet.
   awaiting: null,
   selected: null,
+  proof: null,
   tab: "step",
   rows: [],
   rowOf: new Map(),
@@ -268,6 +269,8 @@ function goto(id, text) {
 let toastTimer = null;
 function toast(text, error = false) {
   const node = $("toast");
+  const host = $("share").open ? $("share") : $("console");
+  if (node.parentElement !== host) host.append(node);
   node.textContent = text;
   node.classList.toggle("error", error);
   node.hidden = false;
@@ -370,6 +373,7 @@ function absorb(state, animate) {
     store.children.clear();
     store.logs.clear();
     view.selected = null;
+    view.proof = null;
     view.tab = "step";
     view.focus = null;
     view.awaiting = null;
@@ -898,19 +902,7 @@ function appendStepBranches(event, fragment, wires) {
     button.style.top = `${view.height}px`;
     button.style[side === 1 ? "left" : "right"] = `${(side === 1 ? tip.x : view.width - tip.x) + 10}px`;
     button.style.maxWidth = `${(side === 1 ? view.width - tip.x : tip.x - TIME_W) - 12}px`;
-    button.addEventListener("click", () => {
-      // A branch points inside the detailed view even if the reader last closed it.
-      view.sections.add("step-details");
-      view.panelKey = null;
-      select(event.id);
-      const field = $(target);
-      if (!field) return;
-      for (let node = field; node; node = node.parentElement) {
-        if (node.tagName === "DETAILS") node.open = true;
-      }
-      field.querySelector("summary")?.focus({ preventScroll: true });
-      field.scrollIntoView({ block: "nearest" });
-    });
+    button.addEventListener("click", () => inspectBranch(event, target));
     fragment.append(button);
     view.height += view.rowH;
     return tip;
@@ -1113,6 +1105,7 @@ function select(id, { scroll = false, tab = "step" } = {}) {
     if (event.log) view.openReads.add(readKey(event));
   }
   if (view.selected !== id) {
+    view.proof = null;
     view.inspection = null;
     view.fields.clear();
   }
@@ -1517,7 +1510,9 @@ function flightActions(flight) {
       actions.append(wrap);
       continue;
     }
-    actions.append(actionButton(ACTION_TEXT[action] ?? action, act(action)));
+    const button = actionButton(ACTION_TEXT[action] ?? action, act(action));
+    button.dataset.flightAction = action;
+    actions.append(button);
   }
   return actions;
 }
@@ -1542,16 +1537,14 @@ function runTarget() {
 /// Why a "Run to" entry has nothing to run to, or `null` when it has.
 function unreachable(spec, e3) {
   const [kind, value] = spec.split(":");
-  if (e3 === null && ["fact", "stage", "ended"].includes(kind)) return "No E3 yet.";
-  if (kind === "stage" || kind === "ended") {
-    const request = store.chain.find((r) => r.e3 === e3);
-    if (!request) return null; // Still queued.
-    if (kind === "ended") {
-      return request.ended ? `Every node has let E3 ${request.e3} go.` : null;
-    }
-    if (new Map(request.stages).has(value)) return `E3 ${request.e3} is past it.`;
-    if (["Complete", "Failed"].includes(request.stage)) return `E3 ${request.e3} is over.`;
-  }
+  if (!["fact", "stage", "ended"].includes(kind)) return null;
+  if (e3 === null) return "No E3 yet.";
+  const request = store.chain.find((r) => r.e3 === e3);
+  if (!request) return queuedRequest(e3) ? null : `E3 ${e3} is not queued or on chain.`;
+  if (kind === "fact") return request.can_log_fact === false ? `E3 ${e3} has no further chain fact.` : null;
+  if (kind === "ended") return request.ended ? `Every node has let E3 ${e3} go.` : null;
+  if (new Map(request.stages).has(value)) return `E3 ${e3} is past it.`;
+  if (["Complete", "Failed"].includes(request.stage)) return `E3 ${e3} is over.`;
   return null;
 }
 
@@ -2361,7 +2354,7 @@ function setUp() {
   });
   document.addEventListener("keydown", (event) => {
     // Let the menu handle its own keys and Escape. The share dialog also holds the run still.
-    if ($("menu").matches(":popover-open") || !$("share").hidden) return;
+    if ($("menu").matches(":popover-open") || $("share").open) return;
     if (!$("help").hidden) {
       if (event.key === "Escape") help(false);
       return;

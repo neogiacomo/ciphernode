@@ -27,8 +27,10 @@ committee seed (`7`) and ticket deadline (`100 s`). Open **Step details** for th
 triangle beside op 4's `SharesMade`. Its branches show C1, C2a, C2b and each recipient's three
 C3a and three C3b proofs feeding one `Sign` request. The proofs are outputs of one local job;
 they share a delivery time. Select a proof for its blob, public inputs and signing hash, or
-follow the signing effect to the `Signed` input. In **Watch**, expand **Scenario checklist**
-for links to the `SeedReady` and `SharesMade` rows.
+follow the signing effect to the `Signed` input. To share the first C3a for op 3, select
+**C3a · op 3 · encrypt secret row 1** and choose **Menu → Save or share → Copy link**. The link
+opens `SharesMade` with that proof unfolded. In **Watch**, expand **Scenario checklist** for
+links to the `SeedReady` and `SharesMade` rows.
 
 **Queue** shows the next delivery. Expand **All queued deliveries** for the rest in order.
 Folding a DKG step keeps the other rows in time order, including steps 5, 6 and 7 where the

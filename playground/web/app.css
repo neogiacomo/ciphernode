@@ -1347,6 +1347,25 @@ input[type="number"] {
   place-items: center;
   background: color-mix(in srgb, var(--paper) 70%, transparent);
 }
+dialog.help {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+}
+dialog.help:not([open]) {
+  display: none;
+}
+dialog.help::backdrop {
+  background: transparent;
+}
+dialog.help > .toast {
+  bottom: 12px;
+}
 .help-inner {
   display: grid;
   gap: 10px;

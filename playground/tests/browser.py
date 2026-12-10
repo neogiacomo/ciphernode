@@ -1,0 +1,152 @@
+"""Playground regressions against a served site, each in a fresh browser context."""
+
+import base64
+import json
+import os
+import re
+import unittest
+import zlib
+
+from playwright.sync_api import expect, sync_playwright
+
+
+URL = os.environ.get("PLAYGROUND_URL", "http://127.0.0.1:8000/playground/")
+
+
+class Playground(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        playwright = sync_playwright().start()
+        cls.addClassCleanup(playwright.stop)
+        cls.browser = playwright.chromium.launch()
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        self.page = self.browser.new_page()
+        self.addCleanup(self.page.close)
+        self.page.goto(URL + "#scenario/quiet")
+        expect(self.page.locator("#tab-watch")).to_be_visible()
+
+    def menu(self, entry):
+        self.page.get_by_role("button", name="Menu", exact=True).click()
+        self.page.locator("#menu").get_by_text(entry, exact=True).click()
+
+    def finish_e3(self):
+        self.page.locator("#run-e3").click()
+        expect(self.page.locator("#panel")).to_contain_text("published the plaintext")
+
+    def request_another_e3(self):
+        self.page.get_by_role("button", name="+ E3", exact=True).click()
+        self.menu("Run to…")
+        self.page.get_by_role("button", name="has its next chain fact").click()
+        expect(self.page.get_by_label("Focused E3")).to_have_value("2")
+
+    def share_link(self):
+        self.menu("Save or share")
+        link = self.page.locator("#share-link")
+        expect(link).to_have_value(re.compile(r"#run=1\."))
+        # A native link names the default port. Open it on this test server.
+        return URL + "#" + link.input_value().split("#", 1)[1]
+
+    def test_next_fact_is_unavailable_for_the_finished_e3(self):
+        self.finish_e3()
+        self.request_another_e3()
+        picker = self.page.get_by_label("Focused E3")
+        picker.select_option("1")
+        self.menu("Run to…")
+        expect(self.page.get_by_role("button", name="has its next chain fact")).to_be_disabled()
+        self.page.keyboard.press("Escape")
+        picker.select_option("2")
+        expect(self.page.locator("#panel")).to_contain_text("Operators submit tickets")
+
+    def test_share_keeps_keyboard_activation_off_the_board(self):
+        self.share_link()
+        name = self.page.get_by_label("A name for this run")
+        expect(name).to_be_focused()
+        self.page.keyboard.press("Shift+Tab")
+        expect(self.page.locator("#share-close")).to_be_focused()
+        self.page.keyboard.press("ArrowRight")
+        self.page.keyboard.press("Tab")
+        expect(name).to_be_focused()
+        name.fill("Before the first delivery")
+        self.page.keyboard.press("Enter")
+        expect(self.page.locator("#saved-list")).to_contain_text("Before the first delivery")
+        expect(self.page.locator("#next")).to_contain_text("RequestE3")
+        self.page.keyboard.press("Escape")
+        expect(self.page.locator("#share")).to_be_hidden()
+        expect(self.page.locator("#menu-button")).to_be_focused()
+
+    def test_queue_update_preserves_the_delay_and_focus(self):
+        self.page.locator("#step").click()
+        self.page.locator("#band .chip").filter(has_text="FulfillRandomness").click()
+        self.page.locator("#panel summary").filter(has_text="Delivery details").click()
+        duration = self.page.get_by_label("Delay duration")
+        duration.select_option("3600")
+        duration.focus()
+        # A playback delivery without moving keyboard focus to a footer button.
+        self.page.locator("#step").dispatch_event("click")
+        expect(self.page.locator("#next")).to_contain_text("op 2")
+        expect(duration).to_have_value("3600")
+        expect(duration).to_be_focused()
+        self.page.get_by_role("button", name="Delay by").click()
+        expect(self.page.locator(".action-bar")).to_contain_text("3,605 s")
+
+    def test_shared_link_reopens_the_inspected_proof(self):
+        self.finish_e3()
+        self.request_another_e3()  # Keep E3 2 in focus while inspecting E3 1's proof.
+        label = self.page.get_by_role("button", name="SharesMade · op 4 at 107 s", exact=True)
+        row = self.page.locator(".row").filter(has=label)
+        row.get_by_role("button", name="Show proofs and effects for SharesMade · op 4").click()
+        proof = "C3a · op 3 · encrypt secret row 1"
+        self.page.get_by_role("button", name=proof, exact=True).click()
+        self.page.keyboard.press("Tab")  # Moving through the fields leaves the proof open.
+        link = self.share_link()
+        recipient = self.browser.new_page()
+        self.addCleanup(recipient.close)
+        recipient.goto(link)
+        opened = recipient.locator("#panel details[open] > summary").filter(has_text=proof)
+        expect(opened).to_be_focused()
+        expect(recipient.get_by_role("button", name=proof, exact=True)).to_be_visible()
+        expect(recipient.get_by_text("Proof blob", exact=True)).to_be_visible()
+        expect(recipient.locator("#panel .when")).to_contain_text("E3 1")
+        recipient.locator("#tab-e3").click()
+        expect(recipient.get_by_label("Focused E3")).to_have_value("2")
+
+    def test_event_links_open_without_a_valid_proof_target(self):
+        self.finish_e3()
+        self.page.get_by_role("button", name="SharesMade · op 4 at 107 s", exact=True).click()
+        link = self.share_link()
+        packed = link.split("#run=1.")[1]
+        shared = json.loads(zlib.decompress(base64.urlsafe_b64decode(packed + "==="), -15))
+        self.assertNotIn("proof", shared["view"])
+        for proof in (None, -1, 15, "0"):
+            with self.subTest(proof=proof):
+                if proof is not None:
+                    shared["view"]["proof"] = proof
+                    compressor = zlib.compressobj(wbits=-15)
+                    payload = compressor.compress(json.dumps(shared).encode()) + compressor.flush()
+                    link = URL + "#run=1." + base64.urlsafe_b64encode(payload).decode().rstrip("=")
+                self.page.goto(link)
+                expect(self.page).to_have_url(URL)
+                expect(self.page.locator("#panel h2")).to_have_text("SharesMade")
+                expect(self.page.locator("#panel details[open]")).to_have_count(0)
+
+    def test_proof_selected_in_the_inspector_unfolds_its_board_row_on_replay(self):
+        self.finish_e3()
+        self.page.get_by_role("button", name="SharesMade · op 4 at 107 s", exact=True).click()
+        summaries = self.page.locator("#panel summary")
+        summaries.filter(has_text="Step details").click()
+        summaries.filter(has_text="Proof outputs").click()
+        # Two proofs are open; the most recently inspected one is at index zero.
+        summaries.filter(has_text="C2a · compute secret shares").click()
+        proof = "C1 · make the share of the public key"
+        summaries.filter(has_text=proof).click()
+        self.page.goto(self.share_link())
+        expect(self.page).to_have_url(URL)
+        expect(summaries.filter(has_text=proof)).to_be_focused()
+        expect(self.page.get_by_role("button", name=proof, exact=True)).to_be_visible()
+        expect(self.page.get_by_text("Signing hash 1", exact=True)).to_be_visible()
+
+
+if __name__ == "__main__":
+    unittest.main()

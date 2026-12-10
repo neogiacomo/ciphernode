@@ -519,7 +519,8 @@ In the playground:
 
 - [A quiet E3](https://theinterfold.github.io/ciphernode/playground/#scenario/quiet): step, and
   select an operator's row for its outcome. Open **Step details** for the input, the E3 state at
-  that entry and its effects. **Explanation & journal** there shows the snapshot and outbox.
+  that entry and its effects. **Explanation & journal** shows whether that entry saved a snapshot
+  and what was left in the outbox.
 - [Crash the aggregator in the middle of the DKG](https://theinterfold.github.io/ciphernode/playground/#scenario/aggregator-crash):
   a member crashes while it deals its shares. It replays its journal, catches up with the chain, and
   runs its outbox again.

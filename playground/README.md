@@ -15,8 +15,11 @@ taken. The first build compiles the workspace's shared crates (see the main READ
 
 A world already has its first request queued. Press **Step** for one delivery, **Play** to watch
 them arrive, or **Run E3** to finish the focused E3 and see the result. **Menu → Run to** stops at
-a milestone. A Small committee takes thousands of deliveries;
-`cargo run --release -p e3-playground` runs long scenarios faster than a debug build.
+a milestone of that E3. While waiting for its next chain fact, earlier deliveries for other E3s
+still land in order. When all nodes have let it go and no pending call can log another fact, the
+option is disabled. A failed E3 can still log its settlement and governance's release. A Small
+committee takes thousands of deliveries; `cargo run --release -p e3-playground` runs long
+scenarios faster than a debug build.
 
 ## On the web
 
@@ -61,7 +64,8 @@ request to its plaintext, stopping at the row where each phase happens.
   actions depend on the item: for example, **Make due now** changes its place in the queue,
   **Delay by** moves it later and **Fail the fetch** changes a blob fetch into a failed fetch.
   A fetch from a peer that is down or cut off shows `FetchFailed`. If the peer becomes reachable
-  before delivery, the queue updates.
+  before delivery, the queue updates. While other items land, the selected item's controls keep
+  their keyboard focus and the duration you chose.
 - **Lane heads.** One card per operator. Its badge is its place in the focused E3's committee:
   P0 is first to aggregate; a dash means the lottery left it out. A dot says whether it is up.
   The track follows it from its ticket through key generation to decryption. Click its name for **Journal & outbox**,
@@ -77,7 +81,8 @@ request to its plaintext, stopping at the row where each phase happens.
   deliveries land; a new run starts with the details folded. **Changed fields** compares the
   state before and after the entry. **State after this entry** includes the other facts and **Show raw
   state**. If the step also passed another E3's deadline, **State for** switches between their
-  histories. **Explanation & journal** includes the snapshot and the outbox after the step.
+  histories. **Explanation & journal** shows whether this entry saved a snapshot and what was
+  left in the outbox.
   Select a chain call and open **Call details** for its arguments, contract state, logs and readers.
   **E3** shows the current phase or result. If several E3s are on chain, **Focused E3** here
   chooses which one the board follows. Expand **Phase timeline**, **Committee** or **Request
@@ -149,12 +154,15 @@ gossip message and call takes a second. **Settings** changes all of these.
 
 ## Saving and sharing a run
 
-**Menu → Save or share** keeps a run or hands it on. A run travels as its recipe:
+**Menu → Save or share** pauses playback. The dialog's save, link and download all capture the
+same moment. A run travels as its recipe:
 the setup it started from, then each move since, such as how many things were delivered, a crash, a
 network change, or a delay on one queued delivery. The world is deterministic, so the recipe rebuilds
-the same world at the same moment, with the E3 and the row you had selected. When you share a
-scenario, the checklist is rebuilt from the replayed events. The server keeps the recipe as you
-go, at `/api/recipe`.
+the same world at the same moment, with the E3 you were following and the row you had selected.
+If you were inspecting a proof, the link unfolds that row on the board and opens the same proof
+in **Step details**, even when the row belongs to another E3. A link without a proof opens on
+the selected row. A scenario's checklist is rebuilt from the replayed events. The server keeps
+the recipe as you go, at `/api/recipe`.
 
 A run carries everything that belongs to the world: its operators and seed, the terms of each E3
 requested, the network and timing settings and every change to them, and every fault and action. It
@@ -186,6 +194,10 @@ on each request, so a reload shows an edit; a release build serves the copy it w
 ```sh
 cargo test -p e3-playground
 ```
+
+With the site served as above, `python3 playground/tests/browser.py` checks the controls and shared
+links in Chromium. Install Python's `playwright` package and run `python3 -m playwright install chromium`.
+Set `PLAYGROUND_URL` to test another address, including a fresh native server.
 
 ## Safety
 

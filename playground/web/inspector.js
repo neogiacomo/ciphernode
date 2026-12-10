@@ -44,7 +44,7 @@ function renderPanel() {
   const panel = $("panel");
   const show = (nodes) => panel.replaceChildren(...nodes.filter((node) => node));
   if (view.tab === "e3") return show(e3Panel());
-  if (view.tab === "flight") return show(flightPanel());
+  if (view.tab === "flight") return renderFlightPanel(panel);
   if (view.tab === "watch") {
     const key = `watch:${store.run}:${view.scenario.id}:${view.observations.join(",")}`;
     if (view.panelKey !== key) {
@@ -358,8 +358,8 @@ function payload(title, load, id) {
 
 function proofList(event, reading) {
   const names = [...new Set(event.proofs.map((p) => p.name))].join(", ");
-  const rows = event.proofs.map((proof, i) =>
-    payload(`${proof.name} · ${proof.subject}`, async () => {
+  const rows = event.proofs.map((proof, i) => {
+    const field = payload(`${proof.name} · ${proof.subject}`, async () => {
       const fields = { "Proof blob": proof.data.hash, "Bytes": proof.data.len, "Public inputs": proof.public_inputs };
       if (proof.sign_index != null) {
         const { effects } = await reading.result;
@@ -369,12 +369,40 @@ function proofList(event, reading) {
         fields[label] = batch.hashes[proof.sign_index];
       }
       return fields;
-    }, `proof-${event.id}-${i}`),
-  );
+    }, `proof-${event.id}-${i}`);
+    field.dataset.proof = i;
+    return field;
+  });
   return section("proofs", `Proof outputs (${event.proofs.length})`, names, [
     p("Returned together by one mock job.", "muted"), ...rows,
   ]);
 }
+
+/// Board branches and shared links open the same field of the same journal entry.
+function inspectBranch(event, target, scroll = false) {
+  if (!view.expandedSteps.has(event.id)) {
+    view.expandedSteps.add(event.id);
+    renderRows();
+  }
+  view.sections.add("step-details");
+  view.panelKey = null;
+  select(event.id, { scroll });
+  const field = $(target);
+  if (!field) return;
+  for (let node = field; node; node = node.parentElement) {
+    if (node.tagName === "DETAILS") node.open = true;
+  }
+  field.querySelector("summary")?.focus({ preventScroll: true });
+  field.scrollIntoView({ block: "nearest" });
+}
+
+// Several proofs may be open. Tabbing past a closed one leaves the last inspected proof selected.
+function rememberProof({ target }) {
+  const field = target.closest("details[open][data-proof]");
+  if (field) view.proof = Number(field.dataset.proof);
+}
+$("panel").addEventListener("focusin", rememberProof);
+$("panel").addEventListener("toggle", rememberProof, true);
 
 function factValues(fact) {
   const seed = fact.value.SeedReady?.seed;
@@ -874,8 +902,7 @@ function requestTerms(request) {
 
 // ---- The delivery queue -------------------------------------------------------------------
 
-function flightPanel() {
-  const nodes = [el("h2", null, "Delivery queue")];
+function renderFlightPanel(panel) {
   const last = store.events.findLast((event) => !event.setup && event.item != null);
   const outcome = ["lost", "refused"].includes(last?.type) ? ` (${last.type})` : "";
   const lastLink = last && line(
@@ -883,34 +910,59 @@ function flightPanel() {
     goto(last.id, `${deliveryName(last)} · ${operatorName(last.lane)} at ${fmt(last.at)} s${outcome}`),
   );
   const next = store.flights[0];
-  if (!next) return [...nodes, p("Nothing is waiting."), lastLink];
+  if (!next) {
+    panel.replaceChildren(el("h2", null, "Delivery queue"), p("Nothing is waiting."));
+    if (lastLink) panel.append(lastLink);
+    return;
+  }
   const picked = store.flights.find((f) => f.id === view.selectedFlight) ?? next;
-  if (picked !== next) {
+  const key = `${store.run}:${picked.id}`;
+  let bar = panel.querySelector(".action-bar");
+  if (bar?.dataset.item !== key) {
+    bar = el("section", "action-bar");
+    bar.tabIndex = -1;
+    bar.dataset.item = key;
+    const preview = el("p");
+    preview.id = "queue-next";
+    const list = el("div");
+    list.id = "queue-list";
+    panel.replaceChildren(el("h2", null, "Delivery queue"), preview, bar, deliveryDetails(picked), list);
+  }
+  const preview = $("queue-next");
+  preview.hidden = picked === next;
+  if (!preview.hidden) {
     const link = el("button", "goto", nextDelivery(next));
     link.type = "button";
     link.addEventListener("click", () => showFlight(next.id));
-    nodes.push(line("Step will deliver: ", link));
+    preview.replaceChildren("Step will deliver: ", link);
   }
-  const bar = el("section", "action-bar");
-  bar.tabIndex = -1;
-  bar.append(
+  bar.replaceChildren(
     el("span", "eyebrow", picked === next ? "Next delivery" : "Selected delivery"),
     el("b", null, `${deliveryName(picked)} · ${fmt(picked.due)} s`),
     p(flightRoute(picked)),
   );
+  // Keep the open controls mounted. A fetch can change its outcome, or lose its Fail action.
+  const words = panel.querySelector(".flight-words");
+  if (words) words.textContent = picked.words;
+  for (const button of panel.querySelectorAll("[data-flight-action]")) {
+    button.hidden = !picked.actions.includes(button.dataset.flightAction);
+  }
+  $("queue-list").replaceChildren(section("queue-list", "All queued deliveries", fmt(store.flights.length),
+    () => [lastLink, ...flightList(picked)]));
+}
+
+function deliveryDetails(picked) {
   const hint = picked.actions.length ? "timing & controls" : null;
-  const details = section("delivery-details", "Delivery details", hint, () => {
+  return section("delivery-details", "Delivery details", hint, () => {
+    const current = store.flights.find((f) => f.id === picked.id);
     const source = store.byId.get(picked.cause);
     const queued = `Queued at ${fmt(picked.sent)} s`;
     const when = source ? line(queued, " by ", goto(source.id, deliveryName(source))) : p(queued);
-    const info = [p(picked.words), when];
-    if (picked.actions.length) info.push(flightActions(picked));
+    const info = [p(current.words, "flight-words"), when];
+    if (current.actions.length) info.push(flightActions(current));
     else if (picked.kind === "chain") info.push(p("Chain reads stay in log order.", "muted"));
     return info;
   });
-  nodes.push(bar, details, section("queue-list", "All queued deliveries", fmt(store.flights.length),
-    () => [lastLink, ...flightList(picked)]));
-  return nodes;
 }
 
 function flightList(picked) {

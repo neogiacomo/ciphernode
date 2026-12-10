@@ -21,7 +21,7 @@ pub use recipe::{Move, Recipe, VERSION};
 pub use report::{Body, Event, TxView};
 
 use crate::{
-    contracts::{Contracts, RELEASE_DELAY},
+    contracts::{Contracts, Request, RELEASE_DELAY},
     settings::{Network, Setup, Span, Terms, Timing},
     view::{self, e3_number, After, Change, Label, Names, OtherE3, Part, Turn},
 };
@@ -491,13 +491,14 @@ impl World {
         self.queue.keys().next().map(|(at, _, _)| *at)
     }
 
-    /// The operators whose node still holds `e3`; a node that is down counts by its store.
     /// Whether every node has let the E3 go, for good: it is over on chain, and no node holds it,
     /// nor will once it reads the E3 from the chain, as one whose read is on its way, or one that
     /// is down and reads it as it starts.
     pub fn ended(&self, e3: &E3Id) -> bool {
         let request = self.contracts.requests.get(e3);
-        let over = request.is_some_and(|r| matches!(r.stage, Stage::Complete | Stage::Failed));
+        if !request.is_some_and(Request::ended) {
+            return false;
+        }
         let unread = self.queue.values().any(|item| {
             matches!(&item.what, What::Input { input, flight: Flight::Chain, .. }
                 if input_e3(input) == Some(*e3))
@@ -506,7 +507,53 @@ impl World {
             .operators
             .iter()
             .any(|op| self.unread_while_down(op, e3));
-        over && !unread && !down && self.holders(e3).is_empty()
+        !unread && !down && self.holders(e3).is_empty()
+    }
+
+    /// A live writer can still submit for a request it holds or has yet to read, even after
+    /// failure (settlement or slashing). Otherwise a new fact must come from a call already sent.
+    fn can_log_fact(&self, request: &Request) -> bool {
+        let id = request.e3;
+        let writer = |op: &Operator| {
+            !op.stalled
+                && op
+                    .node()
+                    .is_some_and(|node| !op.held_e3s.contains(&id) || node.e3(&id).is_some())
+        };
+        if !request.released && self.operators.iter().any(writer) {
+            return true;
+        }
+        self.queue.iter().any(|((due, _, _), item)| {
+            let What::Tx { from, call } = &item.what else {
+                return false;
+            };
+            if call.e3() != Some(id) {
+                return false;
+            }
+            match (from, call.as_ref()) {
+                (_, Call::Seed { .. }) => request.seed.is_none(),
+                (_, Call::Release { .. }) => !request.released,
+                (_, Call::Ciphertext { .. }) => request.accepts_ciphertext(*due).is_ok(),
+                (Party::Operator(op), Call::Operator(submission)) => Contracts::execute_on(
+                    &mut request.clone(),
+                    self.operators[*op].address,
+                    &submission.transaction,
+                    *due,
+                )
+                .is_ok_and(|facts| !facts.is_empty()),
+                _ => false,
+            }
+        })
+    }
+
+    fn has_request(&self, id: E3Id) -> bool {
+        self.contracts.requests.contains_key(&id)
+            || self.queue.values().any(|item| match &item.what {
+                What::Tx { call, .. } => {
+                    matches!(call.as_ref(), Call::Request { e3, .. } if *e3 == id)
+                }
+                _ => false,
+            })
     }
 
     /// Whether a node that is down has a log of the E3 still to read, which its start reads, as
@@ -522,6 +569,7 @@ impl World {
             })
     }
 
+    /// The operators whose node still holds `e3`; a node that is down counts by its store.
     pub fn holders(&self, e3: &E3Id) -> Vec<u64> {
         self.operators
             .iter()
@@ -607,28 +655,48 @@ impl World {
             }
         }
         let target = match until {
-            Until::Stage { e3, stage } => Some((
-                *e3,
-                parse_stage(stage).ok_or_else(|| format!("no stage {stage}"))?,
-            )),
+            Until::Stage { stage, .. } => {
+                Some(parse_stage(stage).ok_or_else(|| format!("no stage {stage}"))?)
+            }
             _ => None,
         };
-        let start = self.events.len();
+        let mut start = self.events.len();
         let mut steps = 0;
         loop {
             let reached = match until {
                 Until::Steps { count } => steps >= *count,
-                Until::Stage { .. } => {
-                    let (e3, stage) = target.expect("parsed above");
-                    let request = self.contracts.requests.get(&e3_protocol::testing::e3(e3));
-                    request.is_some_and(|r| r.stages.iter().any(|(s, _)| *s == stage))
+                Until::Stage { e3: number, .. }
+                | Until::Fact { e3: number }
+                | Until::Ended { e3: number }
+                    if steps == 0 && !self.has_request(e3(*number)) =>
+                {
+                    break
                 }
-                Until::Ended { e3 } => self.ended(&e3_protocol::testing::e3(*e3)),
+                Until::Stage { e3: number, .. } => {
+                    match self.contracts.requests.get(&e3(*number)) {
+                        Some(r) if r.stages.iter().any(|(s, _)| Some(*s) == target) => true,
+                        Some(r) if r.ended() => break,
+                        _ => false,
+                    }
+                }
+                Until::Ended { e3: number } => self.ended(&e3(*number)),
                 Until::Time { at } => self.next_due().is_none_or(|due| due > *at),
-                Until::Fact { e3 } => self.events[start..].iter().any(|event| {
-                    event.e3 == Some(*e3)
-                        && matches!(&event.body, Body::Tx(tx) if !tx.facts.is_empty())
-                }),
+                Until::Fact { e3: number } => {
+                    let logged = self.events[start..].iter().any(|event| {
+                        event.e3 == Some(*number)
+                            && matches!(&event.body, Body::Tx(tx) if !tx.facts.is_empty())
+                    });
+                    if !logged
+                        && self
+                            .contracts
+                            .requests
+                            .get(&e3(*number))
+                            .is_some_and(|r| !self.can_log_fact(r))
+                    {
+                        break;
+                    }
+                    logged
+                }
                 Until::Idle => self.queue.is_empty(),
                 Until::Step { input, source } => self.events[start..].iter().any(|event| {
                     let Body::Step(step) = &event.body else {
@@ -646,14 +714,16 @@ impl World {
                 }
                 return Ok(Ran { steps, reached });
             }
+            start = self.events.len(); // Only the next delivery can newly satisfy a fact or step.
             if steps >= limit || !self.step() {
-                return Ok(Ran {
-                    steps,
-                    reached: false,
-                });
+                break;
             }
             steps += 1;
         }
+        Ok(Ran {
+            steps,
+            reached: false,
+        })
     }
 
     /// The requester asks for an E3 on `terms`; its transaction lands a second later.

@@ -2,10 +2,10 @@
 
 // Saving and sharing a run. The world keeps each run as a recipe: the setup it started from, then
 // every change since, in order, steps included. The world is deterministic, so the same recipe
-// rebuilds the same world, at the same moment. A link carries the recipe, with the E3 and the row
-// on screen, packed into its address: http://127.0.0.1:4747/#run=1.… on a desktop, or this page's
-// own address on the published site. A saved run is such a link, kept under a name in this
-// browser's storage until it is deleted.
+// rebuilds the same world, at the same moment. A link carries the recipe, focused E3, selected row
+// and any proof being inspected, packed into its address: http://127.0.0.1:4747/#run=1.… on a
+// desktop, or this page's own address on the published site. A saved run is such a link, kept
+// under a name in this browser's storage until it is deleted.
 
 /// The page a link opens: the published playground itself, or, from a desktop, the playground a
 /// colleague runs, at its usual address unless they chose a port.
@@ -19,7 +19,7 @@ const LONG_LINK = 8000;
 /// playground on another port keeps a list of its own.
 const SAVED_KEY = "playground-saved-runs";
 
-const sharing = { link: null, shared: null, summary: "", disarm: null };
+const sharing = { link: null, shared: null, summary: "", pending: null, disarm: null };
 
 /// JSON, deflated, in base64url: what follows `#run=1.` in a link.
 async function pack(value) {
@@ -98,26 +98,22 @@ async function capture() {
       throw new Error(recipe?.error ?? `the playground answered ${response.status}`);
     }
     const selected = store.byId.get(view.selected);
+    const field = view.fields.get(`proof-${view.selected}-${view.proof}`);
+    const proof = field?.isConnected && !field.closest("details:not([open])") ? view.proof : undefined;
     return {
-      shared: { recipe, view: { focus: view.focus, selected: view.selected, scenario: view.scenario?.id } },
+      shared: { recipe, view: { focus: view.focus, selected: view.selected, proof, scenario: view.scenario?.id } },
       now: store.now,
-      selected: selected && { lane: selected.lane, at: selected.at },
+      selected,
     };
   });
   queue = moment.catch(() => null);
   const { shared, now, selected } = await moment;
-  // The link and the file come from the same capture, set together once it is packed.
   const link = `${SHARE_PAGE}${RUN_LINK}${RUN_FORMAT}.${await pack(shared)}`;
-  sharing.shared = shared;
-  sharing.link = link;
-  sharing.summary = `${describe(shared.recipe)}, up to ${fmt(now)} s`;
-  const where = selected
-    ? ` It opens on the row you selected: ${operatorName(selected.lane)} at ${fmt(selected.at)} s.`
-    : "";
-  $("share-summary").textContent = `This run: ${sharing.summary}.${where}`;
-  $("share-link").value = sharing.link;
-  $("share-long").hidden = sharing.link.length <= LONG_LINK;
-  $("share-copy").textContent = "Copy link";
+  const summary = `${describe(shared.recipe)}, up to ${fmt(now)} s`;
+  const proof = selected?.proofs?.[shared.view.proof];
+  const target = proof ? `${proof.name} · ${proof.subject}` : "the selected row";
+  const where = selected ? ` It opens on ${target}: ${operatorName(selected.lane)} at ${fmt(selected.at)} s.` : "";
+  return { shared, link, summary, where };
 }
 
 /// A name for a run nobody named: the focused E3, the phase it is in, and the time.
@@ -128,31 +124,49 @@ function defaultName() {
 }
 
 async function openShare() {
-  // The dialog shows one moment of the run: Play stops there.
+  const dialog = $("share");
+  if (dialog.open) return;
   stopPlaying();
   closeMenu();
   closePopover();
   closeSettings();
   help(false);
-  try {
-    await capture();
-  } catch (error) {
-    toast(`The playground did not give its run: ${error.message}.`, true);
-    return;
-  }
   $("save-name").value = "";
-  $("save-name").placeholder = defaultName();
   $("share-paste").value = "";
+  $("share-link").value = "";
+  $("share-summary").textContent = "Reading this run…";
+  $("share-long").hidden = true;
+  $("share-copy").textContent = "Copy link";
+  const buttons = [$("save-run"), $("share-copy"), $("share-download")];
+  for (const button of buttons) button.disabled = true;
   renderSaved();
-  $("share").hidden = false;
+  dialog.showModal();
   $("save-name").focus();
+  // The page is inert while the last delivery finishes and the snapshot is packed.
+  const pending = capture();
+  sharing.pending = pending;
+  try {
+    const snapshot = await pending;
+    if (sharing.pending !== pending) return; // Closed or reopened while packing.
+    Object.assign(sharing, snapshot);
+    $("share-summary").textContent = `This run: ${snapshot.summary}.${snapshot.where}`;
+    $("share-link").value = snapshot.link;
+    $("share-long").hidden = snapshot.link.length <= LONG_LINK;
+    $("save-name").placeholder = defaultName();
+    for (const button of buttons) button.disabled = false;
+  } catch (error) {
+    if (sharing.pending !== pending) return;
+    closeShare();
+    toast(`The playground did not give its run: ${error.message}.`, true);
+  }
 }
 
 function closeShare() {
+  if (!$("share").open) return;
+  sharing.pending = null;
   disarmClear();
-  const hadFocus = $("share").contains(document.activeElement);
-  $("share").hidden = true;
-  if (hadFocus) $("menu-button").focus();
+  $("share").close();
+  $("menu-button").focus();
 }
 
 async function copyLink() {
@@ -199,14 +213,7 @@ function keepRuns(runs) {
   }
 }
 
-async function saveRun() {
-  // The run as it is now: it may have moved on since the dialog opened.
-  try {
-    await capture();
-  } catch (error) {
-    toast(`The playground did not give its run: ${error.message}.`, true);
-    return;
-  }
+function saveRun() {
   const name = $("save-name").value.trim() || defaultName();
   const run = {
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
@@ -304,7 +311,7 @@ async function loadShared(shared, what = "A shared run") {
   stopPlaying();
   const reply = await send({ op: "replay", recipe });
   if (!reply?.ok) return reply;
-  const { focus, selected, scenario } = shared.view ?? {};
+  const { focus, selected, proof, scenario } = shared.view ?? {};
   const followed = SCENARIOS.find((s) => s.id === scenario);
   if (followed) followScenario(followed);
   if (focus !== undefined && focus !== null && focus !== view.focus) {
@@ -313,8 +320,13 @@ async function loadShared(shared, what = "A shared run") {
       renderControls();
     }
   }
-  if (selected !== undefined && selected !== null && store.byId.has(selected)) {
-    select(selected, { scroll: true });
+  const event = store.byId.get(selected);
+  if (event) {
+    if (Number.isSafeInteger(proof) && proof >= 0 && proof < (event.proofs?.length ?? 0)) {
+      inspectBranch(event, `proof-${selected}-${proof}`, true);
+    } else {
+      select(selected, { scroll: true });
+    }
   }
   toast(reply.note ?? `${what}: ${describe(recipe)}, up to ${fmt(store.now)} s.`, Boolean(reply.note));
   return reply;
@@ -369,9 +381,23 @@ function setUpShare() {
   $("share").addEventListener("click", (event) => {
     if (event.target === $("share")) closeShare();
   });
+  $("share").addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeShare();
+  });
+  $("share").addEventListener("keydown", (event) => {
+    event.stopPropagation(); // The board and tour both have document-wide shortcuts.
+    if (event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey) return;
+    const first = $("save-name");
+    const last = $("share-close");
+    if (event.target === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+  });
   $("save-run").addEventListener("click", saveRun);
   $("save-name").addEventListener("keydown", (event) => {
-    if (event.key === "Enter") saveRun();
+    if (event.key === "Enter") $("save-run").click();
   });
   $("saved-clear").addEventListener("click", clearSaved);
   $("share-copy").addEventListener("click", copyLink);
@@ -382,12 +408,9 @@ function setUpShare() {
   });
   $("share-file-button").addEventListener("click", () => $("share-file").click());
   $("share-file").addEventListener("change", openFile);
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !$("share").hidden) closeShare();
-  });
   // Another tab of this playground saved or deleted a run.
   window.addEventListener("storage", (event) => {
-    if (event.key === SAVED_KEY && !$("share").hidden) renderSaved();
+    if (event.key === SAVED_KEY && $("share").open) renderSaved();
   });
   window.addEventListener("hashchange", openSharedLink);
   openSharedLink();

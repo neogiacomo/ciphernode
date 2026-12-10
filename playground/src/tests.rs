@@ -1425,6 +1425,89 @@ fn the_next_fact_is_one_of_the_e3_s_own() {
 }
 
 #[test]
+fn an_unreachable_milestone_leaves_other_e3s_deliveries_in_place() {
+    let mut world = world(Setup::default());
+    ended(&mut world);
+    world
+        .make(Move::Request {
+            terms: Terms::default(),
+        })
+        .unwrap();
+    until(&mut world, Until::Fact { e3: 2 });
+    let next = world.state(0).flights[0].id;
+    let recipe = world.recipe();
+    for target in [
+        Until::Fact { e3: 1 },
+        Until::Stage {
+            e3: 1,
+            stage: "Failed".into(),
+        },
+        Until::Fact { e3: 3 }, // Never requested.
+    ] {
+        let ran = world.run(&target).unwrap();
+        assert_eq!((ran.steps, ran.reached), (0, false), "{target:?}");
+        assert_eq!(world.state(0).flights[0].id, next);
+        assert_eq!(world.recipe(), recipe);
+    }
+    assert_eq!(world.stage(2), Some(Stage::Requested));
+}
+
+#[test]
+fn with_all_writers_down_only_outstanding_calls_can_log_a_fact() {
+    let mut world = world(Setup::default());
+    until(&mut world, Until::Fact { e3: 1 });
+    for operator in 1..=4 {
+        world.make(Move::Down { operator }).unwrap();
+    }
+    until(&mut world, Until::Fact { e3: 1 }); // Randomness is already on its way.
+    world.request(Terms::default()).unwrap();
+    let ran = world.run(&Until::Fact { e3: 1 }).unwrap();
+    assert_eq!((ran.steps, ran.reached), (0, false));
+    assert!(world.stage(2).is_none());
+}
+
+#[test]
+fn a_stage_wait_stops_on_failure_but_settlement_and_release_are_still_facts() {
+    let mut world = world(Setup {
+        terms: Terms {
+            compute: None,
+            ..Terms::default()
+        },
+        ..Setup::default()
+    });
+    let ran = world
+        .run(&Until::Stage {
+            e3: 1,
+            stage: "Complete".into(),
+        })
+        .unwrap();
+    assert!(!ran.reached);
+    for expected in ["Failed", "FailureSettled", "DependenciesReleased"] {
+        let Body::Tx(tx) = &world.events().last().unwrap().body else {
+            panic!("the wait must stop at the chain fact {expected}")
+        };
+        assert!(tx.facts.iter().any(|fact| fact.name == expected));
+        if expected != "DependenciesReleased" {
+            until(&mut world, Until::Fact { e3: 1 });
+        }
+    }
+}
+
+#[test]
+fn a_delayed_seed_can_still_log_a_fact_after_the_nodes_let_go() {
+    let mut world = world(Setup::default());
+    let seed = call_in_flight(&mut world, "FulfillRandomness");
+    world.act(seed, "delay", 86_400).unwrap();
+    ended(&mut world);
+    // The governance release can still be queued too.
+    while world.state(0).flights.iter().any(|f| f.id == seed) {
+        until(&mut world, Until::Fact { e3: 1 });
+    }
+    let last = world.events().last().unwrap();
+    assert!(matches!(&last.body, Body::Tx(tx) if tx.facts.iter().any(|f| f.name == "SeedReady")));
+}
+
+#[test]
 fn a_replay_refuses_what_its_world_cannot_do() {
     let mut recipe = world(Setup::default()).recipe();
     // The world runs dry long before: the run it records went less far.
