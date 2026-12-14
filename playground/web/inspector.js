@@ -504,7 +504,10 @@ function stepDetails(event, log, fact) {
     history.push(stepLinks(`This answer closes outbox entry ${event.answers}.`, event.lane));
   }
   history.push(p(event.snapshot ? "Snapshot saved at this step." : `Entries since last snapshot or start: ${event.since_snapshot}.`));
-  if (event.stopped.length) history.push(p(`Closed because no longer owed: ${event.stopped.join(", ")}.`));
+  if (event.stopped.length) {
+    const stopped = event.stopped.map((key) => `entry ${key}`).join(", ");
+    history.push(stepLinks(`Closed because no longer owed: ${stopped}.`, event.lane));
+  }
   history.push(el("b", null, "Outbox after the step"), outboxList(event.outbox));
   nodes.push(section("engine", "Explanation & journal", `entry ${event.seq}`, history));
   const links = [event.input.link];

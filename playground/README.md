@@ -47,7 +47,8 @@ Tab stays in the dialog; Escape returns to Menu.
   mark's shape and color give the kind of event: hover over the mark for its name and what it
   means, or see the legend in **Menu → Help & tour**. In an
   operator's lane, the small number across the mark from the name is the step's place in that
-  operator's journal, and a box marks a step that saved a snapshot, where a restart starts.
+  operator's journal, and a box marks each step that saved a snapshot. Each snapshot replaces
+  the one before it: a restart loads the latest and replays the steps after it.
   For example, select `Signed EncryptionKeyProof` in an operator's lane to see
   how it received its signature and announced its encryption key.
 - **Headings.** Fold Selection, any of the eight steps of distributed key generation (DKG), or

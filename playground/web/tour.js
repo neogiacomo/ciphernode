@@ -79,7 +79,7 @@ const DASHBOARD_TOUR = [
     title: "Read a delivery",
     text: [
       "Click an event name to see what happened. Open Step details for the input, state and effects. The triangle beside the name unfolds its proofs and effects on the board.",
-      "In an operator’s lane, the small number across the mark is the step’s place in that node’s journal. A box marks a step that saved a snapshot, where a restart starts.",
+      "In an operator’s lane, the small number across the mark is the step’s place in that node’s journal. A box marks each step that saved a snapshot; a restart starts from the latest one.",
     ],
   },
   {
