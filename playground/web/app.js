@@ -266,6 +266,26 @@ function goto(id, text) {
   return button;
 }
 
+/// The row of op `lane`'s step `seq`: the input its engine journaled as entry `seq`.
+function stepEvent(lane, seq) {
+  return store.events.find((event) => event.type === "step" && event.lane === lane && event.seq === seq);
+}
+
+/// `text` in a new `tag`, in which each "step N", and each outbox "entry N.i" that step N
+/// recorded, goes to op `lane`'s step N.
+function stepLinks(text, lane, tag = "p") {
+  const node = el(tag);
+  let last = 0;
+  for (const match of text.matchAll(/\b(?:step|entry) (\d+)(?:\.\d+)?\b/g)) {
+    const step = stepEvent(lane, Number(match[1]));
+    if (!step) continue;
+    node.append(text.slice(last, match.index), goto(step.id, match[0]));
+    last = match.index + match[0].length;
+  }
+  node.append(text.slice(last));
+  return node;
+}
+
 let toastTimer = null;
 function toast(text, error = false) {
   const node = $("toast");
@@ -855,7 +875,8 @@ function rowElement(event, top, newTime, fresh) {
   const name = deliveryName(event);
   const label = el("button", "label", name);
   label.type = "button";
-  label.setAttribute("aria-label", `${name} · ${operatorName(event.lane)} at ${fmt(event.at)} s`);
+  const where = event.type === "step" ? `${operatorName(event.lane)} step ${event.seq}` : operatorName(event.lane);
+  label.setAttribute("aria-label", `${name} · ${where} at ${fmt(event.at)} s`);
   const expands = event.type === "step" && (event.proofs?.length || event.deadlines.length || event.effects.length);
   const right = view.width - x;
   const onRight = right >= x - TIME_W || right > 300;
@@ -863,6 +884,7 @@ function rowElement(event, top, newTime, fresh) {
   const start = onRight ? x : right;
   const room = onRight ? right : x - TIME_W;
   row.append(time, mark);
+  if (event.type === "step") row.append(stepNumber(event, x, onRight));
   if (expands) {
     const open = view.expandedSteps.has(event.id);
     const toggle = el("button", "branch-toggle", open ? "▾" : "▸");
@@ -889,6 +911,18 @@ function rowElement(event, top, newTime, fresh) {
   row.append(label);
   row.addEventListener("click", () => select(event.id));
   return row;
+}
+
+/// A step's number in its operator's journal, across the mark from its label. A box marks a step
+/// that saved a snapshot: a restart loads the latest one and replays the steps after it. On the
+/// mark's right it keeps clear of the loop that a wire within one lane makes there (`curve`).
+function stepNumber(event, x, labelOnRight) {
+  const number = el("span", event.snapshot ? "seq snapshot" : "seq", String(event.seq));
+  number.setAttribute("aria-hidden", "true");
+  number.title = `Step ${event.seq} in ${operatorName(event.lane)}'s journal${event.snapshot ? ", which saved a snapshot" : ""}`;
+  if (labelOnRight) number.style.right = `${view.width - x + 12}px`;
+  else number.style.left = `${x + 17}px`;
+  return number;
 }
 
 /// Local branches belong to the parent journal entry. They have no clock, event ID or queue item
@@ -1876,7 +1910,7 @@ function operatorMenu(number, anchor) {
     [
       el("h4", null, `op ${number} · ${op.short}`),
       section("operator-work", "Journal & outbox", `step ${op.steps}`, [
-        p(`Snapshot ${op.snapshot !== null ? `after step ${op.snapshot}` : "not taken yet"}; ${op.since_snapshot} entries since snapshot or start.`),
+        stepLinks(`Snapshot ${op.snapshot !== null ? `after step ${op.snapshot}` : "not taken yet"}; ${op.since_snapshot} entries since snapshot or start.`, number),
         p(op.next_deadline !== null ? `Next wake-up: ${fmt(op.next_deadline)} s.` : "No wake-up scheduled."),
         el("b", null, `Work still owed (${op.outbox.length})`), outboxList(op.outbox),
       ]),

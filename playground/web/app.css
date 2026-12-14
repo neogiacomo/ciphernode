@@ -599,8 +599,25 @@ body.busy .work-status {
 .label.end {
   text-align: right;
 }
+/* A step's number in its operator's journal, across the mark from the label. A box marks a step
+   that saved a snapshot. */
+.seq {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 10px;
+  line-height: 1;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.seq.snapshot {
+  padding: 1px 3px;
+  border: 1px solid currentColor;
+  color: var(--ink);
+}
 .row.quiet .label,
-.row.quiet .mark {
+.row.quiet .mark,
+.row.quiet .seq {
   opacity: 0.45;
 }
 .fold {

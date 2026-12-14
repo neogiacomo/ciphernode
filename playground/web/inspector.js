@@ -149,6 +149,7 @@ function header(title, event) {
   const when = [
     `${fmt(event.at)} s`,
     event.type === "step" ? `op ${event.lane}` : null,
+    event.type === "step" ? `step ${event.seq}` : null,
     event.e3 !== null ? `E3 ${event.e3}` : null,
     PART_NAMES[event.part],
   ];
@@ -207,7 +208,7 @@ function eventPanel(event) {
         section("recovery", "Recovery details", null, [
           p(event.summary),
           p("While the node is down, gossip sent to it is lost. After it starts again its reader catches up with the chain."),
-          event.abandoned.length ? abandonedList(event.abandoned) : null,
+          event.abandoned.length ? abandonedList(event.abandoned, event.lane) : null,
           readMore(BOOK.crash),
         ]),
       ];
@@ -427,9 +428,9 @@ function outboxList(entries) {
   return list;
 }
 
-function abandonedList(abandoned) {
+function abandonedList(abandoned, lane) {
   const list = el("ul", "list");
-  for (const text of abandoned) list.append(el("li", null, text));
+  for (const text of abandoned) list.append(stepLinks(text, lane, "li"));
   return section("abandoned", "Died with the process", `${abandoned.length}`, [
     list,
     p("Their effects stay in the outbox, which runs them again if they are still owed.", "muted"),
@@ -495,7 +496,7 @@ function stepDetails(event, log, fact) {
     );
   }
   if (event.answers) {
-    history.push(p(`This answer closes outbox entry ${event.answers}.`));
+    history.push(stepLinks(`This answer closes outbox entry ${event.answers}.`, event.lane));
   }
   history.push(p(event.snapshot ? "Snapshot saved at this step." : `Entries since last snapshot or start: ${event.since_snapshot}.`));
   if (event.stopped.length) history.push(p(`Closed because no longer owed: ${event.stopped.join(", ")}.`));
@@ -758,8 +759,8 @@ function restartPanel(event) {
     );
   }
   nodes.push(section("recovery", "Recovery details", null, () => [
-    p(event.summary),
-    event.abandoned.length ? abandonedList(event.abandoned) : null,
+    stepLinks(event.summary, event.lane),
+    event.abandoned.length ? abandonedList(event.abandoned, event.lane) : null,
     el("b", null, `Recovered from the outbox · ${event.pending.length}`),
     outboxList(event.pending),
     p(`First its reader catches up with the chain (${event.catch_up} to read again). Then the node runs the effects it still owes.`),
