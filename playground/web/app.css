@@ -1306,6 +1306,10 @@ body.busy .work-status {
 .legend .mark {
   left: 50%;
 }
+/* The selected row's mark under the inspector's heading, as the legend explains it. */
+.panel .mark-key {
+  margin: 8px 0 0;
+}
 .list {
   margin: 4px 0;
   padding-left: 16px;

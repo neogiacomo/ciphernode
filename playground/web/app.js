@@ -138,19 +138,43 @@ const BOOK = {
   expulsion: ["03-the-protocol", "expulsion", "3 · Expulsion"],
 };
 
+/// Every mark a row can have: its class, its name and what it means. The legend lists them all, and
+/// the inspector repeats the one of the row it shows.
 const LEGEND = [
-  ["chain", "a chain log the node read"],
-  ["tx", "a call that landed on chain; hollow when it logged nothing, red when refused"],
-  ["announced", "a peer's message, as gossip announced it"],
-  ["peer", "the same message, once its blobs are fetched"],
-  ["job", "a job's result"],
-  ["signed", "the operator key's signatures"],
-  ["fetched", "the ciphertext's bytes, from the availability layer"],
-  ["tick", "the node's timer, at its next deadline"],
-  ["refused", "dropped by admission, before the journal"],
-  ["lost", "lost on the way"],
-  ["restart", "a restart: replay the journal, then catch up with the chain"],
+  ["chain", "Chain", "a chain log the node read"],
+  ["tx", "Call", "a call that landed on chain; hollow when it logged nothing, red when refused"],
+  ["announced", "Announced", "a peer's message, as gossip announced it"],
+  ["peer", "Peer", "a peer's message, once its blobs are fetched"],
+  ["fetch_failed", "FetchFailed", "a peer's message whose blobs did not come"],
+  ["job", "Job", "a job's result"],
+  ["signed", "Signed", "the operator key's signatures"],
+  ["fetched", "Fetched", "the ciphertext's bytes, from the availability layer"],
+  ["eligibility", "Eligibility", "the chain's answer to which operators may hold a seat"],
+  ["tick", "Tick", "the node's timer, at its next deadline"],
+  ["drain", "Drain", "the operator's drain setting: take no new E3, or take them again"],
+  ["refused", "Refused", "a peer's message dropped at admission, before the journal"],
+  ["lost", "Lost", "a message or call lost on the way"],
+  ["offline", "Offline", "the node went down: its store stays, what was in flight for it is lost"],
+  ["restart", "Restart", "the node starts again: it replays its journal, then catches up with the chain"],
+  ["caught_up", "CaughtUp", "the reader caught up after a start: recovered work runs or ends"],
+  ["note", "Note", "a fault you set or cleared: a stalled writer, failing shares, a late reader"],
 ];
+
+/// The legend's entry for an event's mark, with the mark's full class: `tx empty` is a hollow Call.
+function legendFor(event) {
+  const kind = markClass(event);
+  const entry = LEGEND.find(([key]) => key === kind.split(" ")[0]);
+  return entry ? [kind, entry[1], entry[2]] : null;
+}
+
+/// One line of the legend: the mark, then its name and what it means.
+function legendRow(kind, name, text) {
+  const swatch = el("span", "swatch");
+  swatch.append(el("span", `mark ${kind}`));
+  const words = el("span");
+  words.append(el("b", null, name), ` · ${text}`);
+  return [swatch, words];
+}
 
 const store = {
   run: null,
@@ -872,6 +896,8 @@ function rowElement(event, top, newTime, fresh) {
   const kind = event.type === "step" ? event.input.kind : event.type;
   mark.setAttribute("role", "img");
   mark.setAttribute("aria-label", `${operatorName(event.lane)}: ${variantName(kind)}`);
+  const legend = legendFor(event);
+  if (legend) mark.title = `${legend[1]}: ${legend[2]}`;
   const name = deliveryName(event);
   const label = el("button", "label", name);
   label.type = "button";

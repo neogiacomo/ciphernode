@@ -43,7 +43,9 @@ Tab stays in the dialog; Escape returns to Menu.
 
 - **Lanes.** From left to right: the chain, op 1, op 2, op 3, and so on. Each operator keeps
   its column when the committee is finalized or you switch E3s. The **Time** column shows the
-  current virtual time in seconds above the delivery times. Each row shows one event name. In an
+  current virtual time in seconds above the delivery times. Each row shows one event name. Its
+  mark's shape and color give the kind of event: hover over the mark for its name and what it
+  means, or see the legend in **Menu → Help & tour**. In an
   operator's lane, the small number across the mark from the name is the step's place in that
   operator's journal, and a box marks a step that saved a snapshot, where a restart starts.
   For example, select `Signed EncryptionKeyProof` in an operator's lane to see
@@ -84,7 +86,8 @@ Tab stays in the dialog; Escape returns to Menu.
   flashes. **Menu → Start over** restarts the same world from time 0; after the run is underway,
   it asks for a second click.
 - **The inspector.** **Step** shows what happened, and its heading names the operator and the
-  step's number in its journal. `SeedReady` shows the seed and ticket deadline
+  step's number in its journal. Under the heading, the row's mark comes with its name and what it
+  means, as the legend has them. `SeedReady` shows the seed and ticket deadline
   directly. **Step details** opens the input, the historical state and the effects. Open **Input
   fields** or **Effect fields** for the recorded values. Fields stay open as the selected entry's
   deliveries land; a new run starts with the details folded. **Changed fields** compares the

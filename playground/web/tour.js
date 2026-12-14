@@ -112,7 +112,7 @@ const DASHBOARD_TOUR = [
     },
     title: "The inspector",
     text: [
-      "Step shows the selected event and its outcome. Open Step details for the recorded input, the node’s state at that instant, and links from its effects to later deliveries.",
+      "Step shows the selected event, its mark with what the mark means, and its outcome. Open Step details for the recorded input, the node’s state at that instant, and links from its effects to later deliveries.",
     ],
   },
   {
