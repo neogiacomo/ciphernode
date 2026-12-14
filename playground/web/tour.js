@@ -79,6 +79,7 @@ const DASHBOARD_TOUR = [
     title: "Read a delivery",
     text: [
       "Click an event name to see what happened. Open Step details for the input, state and effects. The triangle beside the name unfolds its proofs and effects on the board.",
+      "In an operator’s lane, the small number across the mark is the step’s place in that node’s journal. A box marks each step that saved a snapshot; a restart starts from the latest one.",
     ],
   },
   {
@@ -111,7 +112,7 @@ const DASHBOARD_TOUR = [
     },
     title: "The inspector",
     text: [
-      "Step shows the selected event and its outcome. Open Step details for the recorded input, the node’s state at that instant, and links from its effects to later deliveries.",
+      "Step shows the selected event, its mark with what the mark means, and its outcome. Open Step details for the recorded input, the node’s state at that instant, and links from its effects to later deliveries.",
     ],
   },
   {
@@ -379,7 +380,7 @@ function nextTourStep() {
 function targetBox(target) {
   const box = target.getBoundingClientRect();
   if (!target.classList.contains("row")) return box;
-  const parts = [".mark", ".label"]
+  const parts = [".mark", ".label", ".seq"]
     .map((selector) => target.querySelector(selector)?.getBoundingClientRect())
     .filter(Boolean);
   const board = $("board").getBoundingClientRect();

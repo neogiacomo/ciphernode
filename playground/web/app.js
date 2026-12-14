@@ -138,19 +138,43 @@ const BOOK = {
   expulsion: ["03-the-protocol", "expulsion", "3 · Expulsion"],
 };
 
+/// Every mark a row can have: its class, its name and what it means. The legend lists them all, and
+/// the inspector repeats the one of the row it shows.
 const LEGEND = [
-  ["chain", "a chain log the node read"],
-  ["tx", "a call that landed on chain; hollow when it logged nothing, red when refused"],
-  ["announced", "a peer's message, as gossip announced it"],
-  ["peer", "the same message, once its blobs are fetched"],
-  ["job", "a job's result"],
-  ["signed", "the operator key's signatures"],
-  ["fetched", "the ciphertext's bytes, from the availability layer"],
-  ["tick", "the node's timer, at its next deadline"],
-  ["refused", "dropped by admission, before the journal"],
-  ["lost", "lost on the way"],
-  ["restart", "a restart: replay the journal, then catch up with the chain"],
+  ["chain", "Chain", "a chain log the node read"],
+  ["tx", "Call", "a call that landed on chain; hollow when it logged nothing, red when refused"],
+  ["announced", "Announced", "a peer's message, as gossip announced it"],
+  ["peer", "Peer", "a peer's message, once its blobs are fetched"],
+  ["fetch_failed", "FetchFailed", "a peer's message whose blobs did not come"],
+  ["job", "Job", "a job's result"],
+  ["signed", "Signed", "the operator key's signatures"],
+  ["fetched", "Fetched", "the ciphertext's bytes, from the availability layer"],
+  ["eligibility", "Eligibility", "the chain's answer to which operators may hold a seat"],
+  ["tick", "Tick", "the node's timer, at its next deadline"],
+  ["drain", "Drain", "the operator's drain setting: take no new E3, or take them again"],
+  ["refused", "Refused", "a peer's message dropped at admission, before the journal"],
+  ["lost", "Lost", "a message or call lost on the way"],
+  ["offline", "Offline", "the node went down: its store stays, what was in flight for it is lost"],
+  ["restart", "Restart", "the node starts again: it replays its journal, then catches up with the chain"],
+  ["caught_up", "CaughtUp", "the reader caught up after a start: recovered work runs or ends"],
+  ["note", "Note", "a fault you set or cleared: a stalled writer, failing shares, a late reader"],
 ];
+
+/// The legend's entry for an event's mark, with the mark's full class: `tx empty` is a hollow Call.
+function legendFor(event) {
+  const kind = markClass(event);
+  const entry = LEGEND.find(([key]) => key === kind.split(" ")[0]);
+  return entry ? [kind, entry[1], entry[2]] : null;
+}
+
+/// One line of the legend: the mark, then its name and what it means.
+function legendRow(kind, name, text) {
+  const swatch = el("span", "swatch");
+  swatch.append(el("span", `mark ${kind}`));
+  const words = el("span");
+  words.append(el("b", null, name), ` · ${text}`);
+  return [swatch, words];
+}
 
 const store = {
   run: null,
@@ -264,6 +288,26 @@ function goto(id, text) {
   button.type = "button";
   button.addEventListener("click", () => select(id, { scroll: true }));
   return button;
+}
+
+/// The row of op `lane`'s step `seq`: the input its engine journaled as entry `seq`.
+function stepEvent(lane, seq) {
+  return store.events.find((event) => event.type === "step" && event.lane === lane && event.seq === seq);
+}
+
+/// `text` in a new `tag`, in which each "step N", and each outbox "entry N.i" that step N
+/// recorded, goes to op `lane`'s step N.
+function stepLinks(text, lane, tag = "p") {
+  const node = el(tag);
+  let last = 0;
+  for (const match of text.matchAll(/\b(?:step|entry) (\d+)(?:\.\d+)?\b/g)) {
+    const step = stepEvent(lane, Number(match[1]));
+    if (!step) continue;
+    node.append(text.slice(last, match.index), goto(step.id, match[0]));
+    last = match.index + match[0].length;
+  }
+  node.append(text.slice(last));
+  return node;
 }
 
 let toastTimer = null;
@@ -852,10 +896,13 @@ function rowElement(event, top, newTime, fresh) {
   const kind = event.type === "step" ? event.input.kind : event.type;
   mark.setAttribute("role", "img");
   mark.setAttribute("aria-label", `${operatorName(event.lane)}: ${variantName(kind)}`);
+  const legend = legendFor(event);
+  if (legend) mark.title = `${legend[1]}: ${legend[2]}`;
   const name = deliveryName(event);
   const label = el("button", "label", name);
   label.type = "button";
-  label.setAttribute("aria-label", `${name} · ${operatorName(event.lane)} at ${fmt(event.at)} s`);
+  const where = event.type === "step" ? `${operatorName(event.lane)} step ${event.seq}` : operatorName(event.lane);
+  label.setAttribute("aria-label", `${name} · ${where} at ${fmt(event.at)} s`);
   const expands = event.type === "step" && (event.proofs?.length || event.deadlines.length || event.effects.length);
   const right = view.width - x;
   const onRight = right >= x - TIME_W || right > 300;
@@ -863,6 +910,7 @@ function rowElement(event, top, newTime, fresh) {
   const start = onRight ? x : right;
   const room = onRight ? right : x - TIME_W;
   row.append(time, mark);
+  if (event.type === "step") row.append(stepNumber(event, x, onRight));
   if (expands) {
     const open = view.expandedSteps.has(event.id);
     const toggle = el("button", "branch-toggle", open ? "▾" : "▸");
@@ -889,6 +937,18 @@ function rowElement(event, top, newTime, fresh) {
   row.append(label);
   row.addEventListener("click", () => select(event.id));
   return row;
+}
+
+/// A step's number in its operator's journal, across the mark from its label. A box marks a step
+/// that saved a snapshot: a restart loads the latest one and replays the steps after it. On the
+/// mark's right it keeps clear of the loop that a wire within one lane makes there (`curve`).
+function stepNumber(event, x, labelOnRight) {
+  const number = el("span", event.snapshot ? "seq snapshot" : "seq", String(event.seq));
+  number.setAttribute("aria-hidden", "true");
+  number.title = `Step ${event.seq} in ${operatorName(event.lane)}'s journal${event.snapshot ? ", which saved a snapshot" : ""}`;
+  if (labelOnRight) number.style.right = `${view.width - x + 12}px`;
+  else number.style.left = `${x + 17}px`;
+  return number;
 }
 
 /// Local branches belong to the parent journal entry. They have no clock, event ID or queue item
@@ -1876,7 +1936,7 @@ function operatorMenu(number, anchor) {
     [
       el("h4", null, `op ${number} · ${op.short}`),
       section("operator-work", "Journal & outbox", `step ${op.steps}`, [
-        p(`Snapshot ${op.snapshot !== null ? `after step ${op.snapshot}` : "not taken yet"}; ${op.since_snapshot} entries since snapshot or start.`),
+        stepLinks(`Snapshot ${op.snapshot !== null ? `after step ${op.snapshot}` : "not taken yet"}; ${op.since_snapshot} entries since snapshot or start.`, number),
         p(op.next_deadline !== null ? `Next wake-up: ${fmt(op.next_deadline)} s.` : "No wake-up scheduled."),
         el("b", null, `Work still owed (${op.outbox.length})`), outboxList(op.outbox),
       ]),

@@ -76,11 +76,7 @@ function renderPanel() {
 
 function legendList() {
   const list = el("div", "legend");
-  for (const [kind, text] of LEGEND) {
-    const swatch = el("span", "swatch");
-    swatch.append(el("span", `mark ${kind}`));
-    list.append(swatch, el("span", null, text));
-  }
+  for (const entry of LEGEND) list.append(...legendRow(...entry));
   return list;
 }
 
@@ -149,6 +145,7 @@ function header(title, event) {
   const when = [
     `${fmt(event.at)} s`,
     event.type === "step" ? `op ${event.lane}` : null,
+    event.type === "step" ? `step ${event.seq}` : null,
     event.e3 !== null ? `E3 ${event.e3}` : null,
     PART_NAMES[event.part],
   ];
@@ -172,7 +169,16 @@ function header(title, event) {
     navButton("What sent it", event.cause ?? null, "The row that sent what this one delivered"),
   );
   const who = event.lane === 0 ? "The chain" : `Op ${event.lane}`;
-  return [head, p(`${who} ${event.did}.`, "step-outcome"), nav];
+  return [head, markKey(event), p(`${who} ${event.did}.`, "step-outcome"), nav];
+}
+
+/// The row's mark, with its name and what it means, as the legend has them.
+function markKey(event) {
+  const legend = legendFor(event);
+  if (!legend) return null;
+  const key = el("div", "legend mark-key");
+  key.append(...legendRow(...legend));
+  return key;
 }
 
 function eventPanel(event) {
@@ -207,7 +213,7 @@ function eventPanel(event) {
         section("recovery", "Recovery details", null, [
           p(event.summary),
           p("While the node is down, gossip sent to it is lost. After it starts again its reader catches up with the chain."),
-          event.abandoned.length ? abandonedList(event.abandoned) : null,
+          event.abandoned.length ? abandonedList(event.abandoned, event.lane) : null,
           readMore(BOOK.crash),
         ]),
       ];
@@ -427,9 +433,9 @@ function outboxList(entries) {
   return list;
 }
 
-function abandonedList(abandoned) {
+function abandonedList(abandoned, lane) {
   const list = el("ul", "list");
-  for (const text of abandoned) list.append(el("li", null, text));
+  for (const text of abandoned) list.append(stepLinks(text, lane, "li"));
   return section("abandoned", "Died with the process", `${abandoned.length}`, [
     list,
     p("Their effects stay in the outbox, which runs them again if they are still owed.", "muted"),
@@ -495,10 +501,13 @@ function stepDetails(event, log, fact) {
     );
   }
   if (event.answers) {
-    history.push(p(`This answer closes outbox entry ${event.answers}.`));
+    history.push(stepLinks(`This answer closes outbox entry ${event.answers}.`, event.lane));
   }
   history.push(p(event.snapshot ? "Snapshot saved at this step." : `Entries since last snapshot or start: ${event.since_snapshot}.`));
-  if (event.stopped.length) history.push(p(`Closed because no longer owed: ${event.stopped.join(", ")}.`));
+  if (event.stopped.length) {
+    const stopped = event.stopped.map((key) => `entry ${key}`).join(", ");
+    history.push(stepLinks(`Closed because no longer owed: ${stopped}.`, event.lane));
+  }
   history.push(el("b", null, "Outbox after the step"), outboxList(event.outbox));
   nodes.push(section("engine", "Explanation & journal", `entry ${event.seq}`, history));
   const links = [event.input.link];
@@ -710,6 +719,7 @@ function txPanel(event) {
   if (event.setup) {
     return [
       el("h2", null, "The registry, at time 0"),
+      markKey(event),
       p(event.summary, "story"),
       section("facts", "Registry facts", `${event.facts.length}`, () => [
         p("Each node builds its copy of the registry from these facts.", "muted"),
@@ -758,8 +768,8 @@ function restartPanel(event) {
     );
   }
   nodes.push(section("recovery", "Recovery details", null, () => [
-    p(event.summary),
-    event.abandoned.length ? abandonedList(event.abandoned) : null,
+    stepLinks(event.summary, event.lane),
+    event.abandoned.length ? abandonedList(event.abandoned, event.lane) : null,
     el("b", null, `Recovered from the outbox · ${event.pending.length}`),
     outboxList(event.pending),
     p(`First its reader catches up with the chain (${event.catch_up} to read again). Then the node runs the effects it still owes.`),

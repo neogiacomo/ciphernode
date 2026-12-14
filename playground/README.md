@@ -43,7 +43,12 @@ Tab stays in the dialog; Escape returns to Menu.
 
 - **Lanes.** From left to right: the chain, op 1, op 2, op 3, and so on. Each operator keeps
   its column when the committee is finalized or you switch E3s. The **Time** column shows the
-  current virtual time in seconds above the delivery times. Each row shows one event name.
+  current virtual time in seconds above the delivery times. Each row shows one event name. Its
+  mark's shape and color give the kind of event: hover over the mark for its name and what it
+  means, or see the legend in **Menu → Help & tour**. In an
+  operator's lane, the small number across the mark from the name is the step's place in that
+  operator's journal, and a box marks each step that saved a snapshot. Each snapshot replaces
+  the one before it: a restart loads the latest and replays the steps after it.
   For example, select `Signed EncryptionKeyProof` in an operator's lane to see
   how it received its signature and announced its encryption key.
 - **Headings.** Fold Selection, any of the eight steps of distributed key generation (DKG), or
@@ -81,14 +86,19 @@ Tab stays in the dialog; Escape returns to Menu.
   result. With Follow on, the board scrolls to each delivery and the receiving node's card
   flashes. **Menu → Start over** restarts the same world from time 0; after the run is underway,
   it asks for a second click.
-- **The inspector.** **Step** shows what happened. `SeedReady` shows the seed and ticket deadline
+- **The inspector.** **Step** shows what happened, and its heading names the operator and the
+  step's number in its journal. Under the heading, the row's mark comes with its name and what it
+  means, as the legend has them. `SeedReady` shows the seed and ticket deadline
   directly. **Step details** opens the input, the historical state and the effects. Open **Input
   fields** or **Effect fields** for the recorded values. Fields stay open as the selected entry's
   deliveries land; a new run starts with the details folded. **Changed fields** compares the
   state before and after the entry. **State after this entry** includes the other facts and **Show raw
   state**. If the step also passed another E3's deadline, **State for** switches between their
   histories. **Explanation & journal** shows whether this entry saved a snapshot and what was
-  left in the outbox.
+  left in the outbox. A restart's **Recovery details** name the step whose snapshot it loaded,
+  with a link to its row. The snapshot in an operator's **Journal & outbox** links the same way,
+  and so does an outbox entry named in the text, such as `30.0`, the first effect that step 30
+  recorded.
   Select a chain call and open **Call details** for its arguments, contract state, logs and readers.
   **E3** shows the current phase or result. If several E3s are on chain, **Focused E3** here
   chooses which one the board follows. Expand **Phase timeline**, **Committee** or **Request
