@@ -142,4 +142,4 @@ Previous: [Appendix D. Dependencies](appendix-d-dependencies.md) · [Contents](R
 
 [`Sim::act`]: ../../crates/testing/sim/src/lib.rs#L310
 [`Sim::submit`]: ../../crates/testing/sim/src/lib.rs#L370
-[`Sim::schedule_tick`]: ../../crates/testing/sim/src/lib.rs#L475
+[`Sim::schedule_tick`]: ../../crates/testing/sim/src/lib.rs#L477

@@ -220,9 +220,10 @@ its outbox; a later chain row shows whose key was accepted. Select either row to
 
 The tests say less than their number suggests in three places, and it is better to know them.
 
-The contracts are a model. The simulator does not run Solidity, and its model differs from the
-contracts in one known way: it expels a member at T votes, where the protocol and the contracts need
-H.
+The contracts are a model. The simulator does not run Solidity, and it checks no proof and no
+signature. Where it does decide, it follows the contracts that this repository pins: it expels a
+member at H votes, and only while the window that the votes sign is open. Nothing checks that it
+keeps following them when the contracts change.
 
 Almost every test uses placeholder proofs. Real circuits and a real prover run only in an end-to-end
 script in the main repository, which starts node processes against contracts on a local chain. Even
@@ -304,7 +305,7 @@ Previous: [6. The network](06-the-network.md) · [Contents](README.md) · Next:
 [`a_stalled_e3_is_failed_and_settled_and_every_node_lets_it_go`]:
   ../../crates/testing/sim/src/tests/decryption.rs#L19
 [`a_dealer_whose_signed_proof_fails_is_slashed_and_the_others_publish_the_key`]:
-  ../../crates/testing/sim/src/tests/accusations.rs#L13
+  ../../crates/testing/sim/src/tests/accusations.rs#L20
 [`a_chain_that_fits_is_verified`]: ../../crates/ciphernode/node/src/preflight/tests.rs#L221
 [`state_of_another_chain_deployment_or_operator_is_refused`]:
   ../../crates/ciphernode/node/src/dir.rs#L261

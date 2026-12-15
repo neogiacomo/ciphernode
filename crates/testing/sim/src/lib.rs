@@ -428,10 +428,12 @@ impl<J: Jobs> Sim<J> {
             Transaction::SettleFailure => (request.failed
                 && !std::mem::replace(&mut request.settled, true))
             .then_some(ChainFact::FailureSettled { e3 }),
-            // The slashing manager takes T votes; this policy expels the member.
+            // The slashing manager takes H votes, while the window they sign is open, and this
+            // policy expels the member.
             Transaction::ProposeSlash { accused, votes, .. } => {
-                let quorum = request.params.committee_size.values().threshold;
-                (votes.len() >= quorum && request.expelled.insert(*accused)).then_some(
+                let quorum = request.params.committee_size.values().h;
+                let open = votes.iter().all(|signed| now <= signed.vote.deadline);
+                (open && votes.len() >= quorum && request.expelled.insert(*accused)).then_some(
                     ChainFact::MemberExpelled {
                         e3,
                         member: *accused,

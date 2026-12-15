@@ -210,10 +210,10 @@ Each rule is checkable in review.
   proof never votes against another. A vote counts only if its window starts no later than 30
   seconds past this node's clock: the contract allows the same skew past the chain's time, so a
   node's clock must stay close to the chain's. Votes count per window, and the first window with H
-  votes, the earlier node's quorum (the contract needs T), is submitted by the first three voters in
-  address order, 30 seconds apart; the contract takes one proposal per proof. A member whose bytes
-  do not match a valid proof is left out but not accused (D27). A completed or failed E3 stays while
-  an accusation's window is open.
+  votes, the earlier node's quorum and the one the contract requires, is submitted by the first
+  three voters in address order, 30 seconds apart; the contract takes one proposal per proof. A
+  member whose bytes do not match a valid proof is left out but not accused (D27). A completed or
+  failed E3 stays while an accusation's window is open.
 - **D29. `interfold start` runs this node, from the operator's configuration and keys.** The CLI
   maps one enabled chain, its contracts and availability layer, and the node's ports and peers into
   the node's launch configuration; `e3-node` maps a JSON file into the same one. The keys stay where
