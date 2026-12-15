@@ -23,8 +23,9 @@ state machine that does no I/O, and an engine records every input with the work 
 anything acts. This buys the most: a crash cannot make the node forget a promise, recovery is the
 same code as normal running, and the rules can be read and tested with no chain, no network and no
 clock. It also costs the most. Every asynchronous action becomes a round trip, determinism is a
-discipline that nothing enforces, each input pays for a commit to disk and they go one at a time,
-and the data on disk belongs to the release that wrote it (chapter 2).
+discipline that the linter and the simulator enforce only in part, each input pays for a commit to
+disk and they go one at a time, and the data on disk belongs to the release that wrote it (chapter
+2).
 
 **Work may run twice, and never zero times.** After a crash the node repeats whatever it cannot
 prove it finished. No duty is ever lost. In exchange everything has to be safe to repeat, today and
@@ -93,7 +94,7 @@ worth a conscious yes.
 
 ## Open points
 
-Writing this book turned up three things that the decision log does not settle. They are small, and
+Writing this book turned up two things that the decision log does not settle. They are small, and
 each one is a question for the team.
 
 **A journal from another release.** After a crash, a newer release that kept the format on disk
@@ -104,11 +105,6 @@ is avoided only by procedure: stop the node cleanly before an upgrade (chapter 2
 **The ceiling.** Every input costs a commit to disk and inputs go one at a time, so there is a limit
 to how many a node can take per second. Nobody has measured it, and no test would notice if it fell
 (chapters 2 and 7).
-
-**The quorum in the decision log.** D28 says that the contract needs T votes for a slash. The
-contracts that this repository pins need H, the protocol waits for H, and only the simulator still
-models T. The log and the simulator should be brought into line with the contracts (chapters 3 and
-7).
 
 ---
 

@@ -1,0 +1,13 @@
+# Replay runs through the engine, so it holds to the machine's rules (D4, D9): no hash maps, no
+# clock, no environment reads and no threads. Its time is the `now` its caller passes.
+disallowed-types = [
+  { path = "std::collections::HashMap", reason = "its iteration order changes between runs; use BTreeMap (D9)" },
+  { path = "std::collections::HashSet", reason = "its iteration order changes between runs; use BTreeSet (D9)" },
+  { path = "std::time::Instant", reason = "time reaches the engine as `now` (D4)" },
+  { path = "std::time::SystemTime", reason = "time reaches the engine as `now` (D4)" },
+]
+disallowed-methods = [
+  { path = "std::env::var", reason = "no environment reads below the composition root" },
+  { path = "std::env::var_os", reason = "no environment reads below the composition root" },
+  { path = "std::thread::spawn", reason = "the engine steps on its caller's thread" },
+]

@@ -55,6 +55,14 @@ jobs:
 
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The machine's crate lists what its clippy.toml cannot: a new direct dependency could bring a
+      # clock, randomness or I/O within its reach, so adding one means changing this list (D9).
+      # Every target counts, since the published playground builds the crate for wasm32.
+      - run: |
+          diff \
+            <(cargo tree -p e3-protocol -e normal --target all --depth 1 --prefix none \
+              --format '{p}' --locked | awk 'NR > 1 { print $1 }' | LC_ALL=C sort -u) \
+            <(printf '%s\n' alloy-primitives alloy-sol-types bincode e3-committee serde thiserror)
       # nextest runs every crate's tests at once, where cargo test runs one crate after another:
       # e3-p2p's tests, which mostly wait on timers, then overlap the simulator's.
       - run: cargo nextest run --workspace --locked

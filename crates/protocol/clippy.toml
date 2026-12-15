@@ -1,0 +1,17 @@
+# The machine must step the same way every time it replays the same inputs (D4, D5, D9), so the
+# crate refuses what would make a replay differ: hash maps, clocks, environment reads and threads.
+# Randomness needs no entry: no direct dependency of the crate can draw it (CI checks the list).
+disallowed-types = [
+  { path = "std::collections::HashMap", reason = "its iteration order changes between runs; use BTreeMap (D9)" },
+  { path = "std::collections::HashSet", reason = "its iteration order changes between runs; use BTreeSet (D9)" },
+  # These exist only in builds that turn on alloy-primitives' `map` feature, as the workspace's does.
+  { path = "alloy_primitives::map::HashMap", reason = "its hasher is randomly seeded; use BTreeMap (D9)", allow-invalid = true },
+  { path = "alloy_primitives::map::HashSet", reason = "its hasher is randomly seeded; use BTreeSet (D9)", allow-invalid = true },
+  { path = "std::time::Instant", reason = "time reaches the machine as `now` (D4)" },
+  { path = "std::time::SystemTime", reason = "time reaches the machine as `now` (D4)" },
+]
+disallowed-methods = [
+  { path = "std::env::var", reason = "no environment reads below the composition root" },
+  { path = "std::env::var_os", reason = "no environment reads below the composition root" },
+  { path = "std::thread::spawn", reason = "the machine steps on its caller's thread" },
+]

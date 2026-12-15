@@ -128,7 +128,11 @@ The second cost is discipline. The machine is only useful if the same inputs alw
 result, and nothing in the language guarantees that. The state has to use ordered maps, because a
 hash map iterates in a different order on every run. No code in the crate may read a clock, draw
 randomness or touch a file. One slip, and a node recovers into a slightly different state from the
-one it crashed in. A simulator exists to catch exactly that, and chapter 7 describes it.
+one it crashed in. The common slips do not get as far as a release. The linter refuses hash maps,
+clocks, environment reads and threads in the machine's crate and in the engine's
+([`clippy.toml`](../../crates/protocol/clippy.toml)). And CI holds the machine's crate to a fixed
+list of direct dependencies, so a dependency that would bring randomness or I/O within its reach
+has to be agreed first. A simulator exists to catch the rest, and chapter 7 describes it.
 
 ## Write it down, then act
 
