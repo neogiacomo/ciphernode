@@ -243,9 +243,11 @@ cargo test -p e3-playground       # the playground's world
 
 The build needs `protoc`, and the wallet's tests need Foundry's `anvil` on the path. CI runs the
 formatter, the linter with warnings as errors, and the tests
-([`ci.yml`](../../.github/workflows/ci.yml)). It also runs `docs/explorer/generate.py --check`,
-which fails when a link in this book no longer names the code, the page, the section or the scenario
-that it points at.
+([`ci.yml`](../../.github/workflows/ci.yml)). In the machine's crate and the engine's, the linter
+also refuses hash maps, clocks, environment reads and threads (chapter 2). CI fails when the
+machine's crate has a direct dependency that its list in `ci.yml` does not name. It also runs
+`docs/explorer/generate.py --check`, which fails when a link in this book no longer names the code,
+the page, the section or the scenario that it points at.
 
 ## Read the code
 

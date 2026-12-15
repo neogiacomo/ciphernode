@@ -23,8 +23,9 @@ state machine that does no I/O, and an engine records every input with the work 
 anything acts. This buys the most: a crash cannot make the node forget a promise, recovery is the
 same code as normal running, and the rules can be read and tested with no chain, no network and no
 clock. It also costs the most. Every asynchronous action becomes a round trip, determinism is a
-discipline that nothing enforces, each input pays for a commit to disk and they go one at a time,
-and the data on disk belongs to the release that wrote it (chapter 2).
+discipline that the linter and the simulator enforce only in part, each input pays for a commit to
+disk and they go one at a time, and the data on disk belongs to the release that wrote it (chapter
+2).
 
 **Work may run twice, and never zero times.** After a crash the node repeats whatever it cannot
 prove it finished. No duty is ever lost. In exchange everything has to be safe to repeat, today and

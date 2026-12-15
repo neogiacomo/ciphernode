@@ -85,7 +85,8 @@ chain tests' `tokio-tungstenite = "0.26"`); [`Cargo.lock`](../../Cargo.lock) fix
 
 The protocol's default build needs no async runtime, network stack or database. Inspect its actual
 graph with `cargo tree -p e3-protocol --edges normal --locked`; `--depth 1` shows just its six
-direct dependencies. The optional `testing` feature adds the signers used by test fixtures.
+direct dependencies. CI fails when they differ from the list in its workflow, so a seventh is a
+decision that someone makes. The optional `testing` feature adds the signers used by test fixtures.
 
 ---
 

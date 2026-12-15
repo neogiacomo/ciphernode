@@ -52,7 +52,9 @@ Each rule is checkable in review.
   state may be ahead of the store.
 - **D9. Machines are deterministic.** State uses ordered maps, never iteration order of hash maps; a
   machine reads no clock, draws no randomness, and holds no secret key. Signatures are effects whose
-  results come back as inputs.
+  results come back as inputs. The `clippy.toml` of `e3-protocol` and of `e3-engine` refuses hash
+  maps, clocks, environment reads and threads, and CI fails when `e3-protocol` has a direct
+  dependency outside the list in its workflow.
 
 - **D10. Peer messages wait in the bounded hold until the chain fact that lets the node judge
   them:** the committee's finalization for DKG messages, the key's publication for decryption
